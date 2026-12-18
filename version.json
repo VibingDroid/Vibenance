@@ -1,6 +1,6 @@
 {
-  "version": "1.0.7 (build 12)",
-  "versionCode": 123,
-  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.7/vibenance-arm64-v8a.apk",
-  "changelog": "### Added\n- **Avisos de revisión manual en Clasificador IA:** notificaciones push dedicadas cuando haya movimientos con revisión manual pendiente en el clasificador, acceso directo a la pestaña *Pendientes* al pulsar el aviso y control independiente en Ajustes."
+  "version": "1.0.8 (build 13)",
+  "versionCode": 133,
+  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.8/vibenance-arm64-v8a.apk",
+  "changelog": "### Added\n- **Recap financiero anual en formato Stories:** nuevo resumen interactivo del año accesible desde Inicio y el menú lateral con balance anual, mes de mayor ahorro, racha en positivo, mes de menor y mayor gasto, podio de categorías, día de la semana con más compras, comercio habitual, mayor gasto individual, días a 0 € y perfil financiero.\n- **Compartir tarjetas y selector de año:** exportación directa de cualquier tarjeta del Recap como imagen PNG mediante la hoja de compartir del sistema, soporte para cambiar de año y respeto al modo ocultar importes."
 }
