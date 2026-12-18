@@ -46,6 +46,18 @@ const List<String> kRecapWeekdaysShortEs = <String>[
   'D',
 ];
 
+/// Devuelve true únicamente entre el 15 de diciembre y el 15 de enero (ambos inclusive).
+bool isRecapSeasonActive([DateTime? now]) {
+  final DateTime d = now ?? DateTime.now();
+  return (d.month == 12 && d.day >= 15) || (d.month == 1 && d.day <= 15);
+}
+
+/// Año objetivo del Recap: en enero (1..15) corresponde al año recién cerrado.
+int recapTargetYear([DateTime? now]) {
+  final DateTime d = now ?? DateTime.now();
+  return d.month == 1 ? d.year - 1 : d.year;
+}
+
 class RecapMonthSummary {
   const RecapMonthSummary({
     required this.month,

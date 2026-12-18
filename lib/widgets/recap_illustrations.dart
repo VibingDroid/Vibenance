@@ -13,8 +13,9 @@ abstract final class RecapIllustrations {
 <svg viewBox="0 0 220 170" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="yrGlow" x1="40" y1="15" x2="180" y2="155" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#818CF8"/>
+      <stop stop-color="#00CED8"/>
+      <stop offset="0.5" stop-color="#4374F8"/>
+      <stop offset="1" stop-color="#8C38FF"/>
     </linearGradient>
   </defs>
   <circle cx="110" cy="88" r="68" fill="url(#yrGlow)" fill-opacity="0.18"/>
@@ -58,8 +59,8 @@ abstract final class RecapIllustrations {
 <svg viewBox="0 0 200 160" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="calGrad" x1="44" y1="28" x2="156" y2="136" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#0284C7"/>
+      <stop stop-color="#00CED8"/>
+      <stop offset="1" stop-color="#4374F8"/>
     </linearGradient>
   </defs>
   <ellipse cx="102" cy="144" rx="62" ry="9" fill="#000000" fill-opacity="0.28"/>
@@ -87,8 +88,9 @@ abstract final class RecapIllustrations {
 <svg viewBox="0 0 200 160" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="cartCal" x1="55" y1="24" x2="165" y2="126" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#2563EB"/>
+      <stop stop-color="#00CED8"/>
+      <stop offset="0.55" stop-color="#4374F8"/>
+      <stop offset="1" stop-color="#8C38FF"/>
     </linearGradient>
   </defs>
   <ellipse cx="100" cy="144" rx="62" ry="9" fill="#000000" fill-opacity="0.28"/>
@@ -115,12 +117,12 @@ abstract final class RecapIllustrations {
 <svg viewBox="0 0 200 160" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="p1" x1="82" y1="34" x2="120" y2="136" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7DD3FC"/>
-      <stop offset="1" stop-color="#0284C7"/>
+      <stop stop-color="#00CED8"/>
+      <stop offset="1" stop-color="#4374F8"/>
     </linearGradient>
     <linearGradient id="p2" x1="38" y1="66" x2="76" y2="136" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#1D4ED8"/>
+      <stop stop-color="#4374F8"/>
+      <stop offset="1" stop-color="#8C38FF"/>
     </linearGradient>
   </defs>
   <ellipse cx="100" cy="144" rx="64" ry="9" fill="#000000" fill-opacity="0.28"/>
@@ -204,8 +206,9 @@ abstract final class RecapIllustrations {
 <svg viewBox="0 0 200 160" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="shG" x1="48" y1="20" x2="152" y2="148" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#6366F1"/>
+      <stop stop-color="#00CED8"/>
+      <stop offset="0.5" stop-color="#4374F8"/>
+      <stop offset="1" stop-color="#8C38FF"/>
     </linearGradient>
   </defs>
   <ellipse cx="100" cy="146" rx="46" ry="8" fill="#000000" fill-opacity="0.28"/>

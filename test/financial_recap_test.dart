@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vibenance/services/financial_recap_service.dart';
 
 void main() {
+  group('isRecapSeasonActive & recapTargetYear', () {
+    test('is active strictly from Dec 15 to Jan 15 inclusive', () {
+      expect(isRecapSeasonActive(DateTime(2026, 12, 14)), isFalse);
+      expect(isRecapSeasonActive(DateTime(2026, 12, 15)), isTrue);
+      expect(isRecapSeasonActive(DateTime(2026, 12, 31)), isTrue);
+      expect(isRecapSeasonActive(DateTime(2027, 1, 1)), isTrue);
+      expect(isRecapSeasonActive(DateTime(2027, 1, 15)), isTrue);
+      expect(isRecapSeasonActive(DateTime(2027, 1, 16)), isFalse);
+      expect(isRecapSeasonActive(DateTime(2026, 7, 10)), isFalse);
+    });
+
+    test('targets previous year in January and current year otherwise', () {
+      expect(recapTargetYear(DateTime(2026, 12, 18)), 2026);
+      expect(recapTargetYear(DateTime(2027, 1, 10)), 2026);
+      expect(recapTargetYear(DateTime(2027, 1, 15)), 2026);
+    });
+  });
+
   group('deriveFriendlyName', () {
     test('extracts capitalized first segment from email', () {
       expect(deriveFriendlyName('maria.garcia@example.com'), 'Maria');

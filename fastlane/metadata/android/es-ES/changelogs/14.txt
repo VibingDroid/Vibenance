@@ -1,0 +1,1 @@
+Mejoras en el Recap financiero: paleta de colores renovada acorde al logo de Vibenance en la tarjeta y las slides, y visibilidad automática en Inicio del 15 de diciembre al 15 de enero.

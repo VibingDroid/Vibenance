@@ -13,6 +13,7 @@ import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/transactions.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
 import 'package:vibenance/pages/recap.dart';
+import 'package:vibenance/services/financial_recap_service.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
 
@@ -147,11 +148,16 @@ class _HomeSummaryState extends State<HomeSummary>
     _future = _fetch();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.key == null) return;
+      if (!isRecapSeasonActive()) {
+        context.read<PageActions>().set(widget.key!, null);
+        return;
+      }
+      final int targetYear = recapTargetYear();
       context.read<PageActions>().set(widget.key!, <Widget>[
         Padding(
           padding: const EdgeInsets.only(right: 8),
           child: TextButton.icon(
-            onPressed: () => FinancialRecapPage.open(context),
+            onPressed: () => FinancialRecapPage.open(context, year: targetYear),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               minimumSize: const Size(0, 34),
@@ -162,7 +168,7 @@ class _HomeSummaryState extends State<HomeSummary>
             ),
             icon: const Icon(Icons.auto_awesome_rounded, size: 16),
             label: Text(
-              'Recap ${DateTime.now().year}',
+              'Recap $targetYear',
               style: const TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
@@ -424,11 +430,14 @@ class _HomeSummaryState extends State<HomeSummary>
                 expense: data.expense,
                 history: data.history,
               ),
-              const SizedBox(height: 12),
-              _RecapBannerCard(
-                year: DateTime.now().year,
-                onTap: () => FinancialRecapPage.open(context),
-              ),
+              if (isRecapSeasonActive()) ...<Widget>[
+                const SizedBox(height: 12),
+                _RecapBannerCard(
+                  year: recapTargetYear(),
+                  onTap: () =>
+                      FinancialRecapPage.open(context, year: recapTargetYear()),
+                ),
+              ],
               const SizedBox(height: 16),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
@@ -932,7 +941,11 @@ class _RecapBannerCard extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: <Color>[Color(0xFF001CB8), Color(0xFF0F172A)],
+              colors: <Color>[
+                Color(0xFF065A6E),
+                Color(0xFF2B52D9),
+                Color(0xFF6B21D9),
+              ],
             ),
           ),
           child: Padding(
@@ -943,15 +956,15 @@ class _RecapBannerCard extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.14),
+                    color: FtColors.primaryCyan.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.22),
+                      color: FtColors.primaryCyan.withValues(alpha: 0.45),
                     ),
                   ),
                   child: const Icon(
                     Icons.auto_awesome_rounded,
-                    color: Color(0xFFFDE047),
+                    color: Color(0xFF67E8F9),
                     size: 22,
                   ),
                 ),

@@ -108,7 +108,7 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
   @override
   void initState() {
     super.initState();
-    _year = widget.initialYear ?? DateTime.now().year;
+    _year = widget.initialYear ?? recapTargetYear();
     _progressController = AnimationController(
       vsync: this,
       duration: _slideDuration,
@@ -330,7 +330,7 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
     final TextStyle titleAccent = GoogleFonts.playfairDisplay(
       fontStyle: FontStyle.italic,
       fontWeight: FontWeight.w700,
-      color: const Color(0xFF93C5FD),
+      color: const Color(0xFF67E8F9),
     );
     const TextStyle bodyBold = TextStyle(
       color: Colors.white,
@@ -339,14 +339,14 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
 
     final List<_RecapSlideSpec> slides = <_RecapSlideSpec>[];
 
-    // 1. Portada (guiño directo captura 5)
+    // 1. Portada (paleta logo Vibenance: cian -> azul -> violeta)
     slides.add(
       _RecapSlideSpec(
         id: 'intro_${d.year}',
         gradientColors: const <Color>[
-          Color(0xFF001CB8),
-          Color(0xFF00107A),
-          Color(0xFF000A4D),
+          Color(0xFF054A5E),
+          Color(0xFF1F42B8),
+          Color(0xFF531F9E),
         ],
         illustration: RecapIllustrations.yearHero(d.year),
         kicker: 'RECAP FINANCIERO · ${d.year}',
@@ -378,8 +378,16 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       _RecapSlideSpec(
         id: 'balance_${d.year}',
         gradientColors: isPositive
-            ? const <Color>[Color(0xFF022C6F), Color(0xFF064E3B)]
-            : const <Color>[Color(0xFF1E1B4B), Color(0xFF3B0764)],
+            ? const <Color>[
+                Color(0xFF006D77),
+                Color(0xFF1D4ED8),
+                Color(0xFF0B132B),
+              ]
+            : const <Color>[
+                Color(0xFF4C1D95),
+                Color(0xFF1E3A8A),
+                Color(0xFF090D16),
+              ],
         illustration: RecapIllustrations.balanceRocket(),
         kicker: 'BALANCE DEL AÑO',
         titleSpans: isPositive
@@ -445,9 +453,9 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
         _RecapSlideSpec(
           id: 'best_savings_${d.year}',
           gradientColors: const <Color>[
-            Color(0xFF001CB8),
-            Color(0xFF001282),
-            Color(0xFF000B52),
+            Color(0xFF04687A),
+            Color(0xFF2850D6),
+            Color(0xFF141838),
           ],
           illustration: RecapIllustrations.savingsCalendar(),
           kicker: 'TU MES RÉCORD',
@@ -480,7 +488,11 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       slides.add(
         _RecapSlideSpec(
           id: 'spend_extremes_${d.year}',
-          gradientColors: const <Color>[Color(0xFF001CB8), Color(0xFF0F172A)],
+          gradientColors: const <Color>[
+            Color(0xFF1C3FAA),
+            Color(0xFF5821B8),
+            Color(0xFF0B1024),
+          ],
           illustration: RecapIllustrations.lowestSpendCart(),
           kicker: 'EXTREMOS DE GASTO',
           titleSpans: <InlineSpan>[
@@ -534,7 +546,11 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       slides.add(
         _RecapSlideSpec(
           id: 'podium_${d.year}',
-          gradientColors: const <Color>[Color(0xFF001CB8), Color(0xFF0C1E6E)],
+          gradientColors: const <Color>[
+            Color(0xFF0A5673),
+            Color(0xFF3256DC),
+            Color(0xFF6123BF),
+          ],
           illustration: RecapIllustrations.podium(),
           kicker: 'TOP CATEGORÍAS',
           titleSpans: <InlineSpan>[
@@ -571,7 +587,11 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       slides.add(
         _RecapSlideSpec(
           id: 'weekday_${d.year}',
-          gradientColors: const <Color>[Color(0xFF001CB8), Color(0xFF1D4ED8)],
+          gradientColors: const <Color>[
+            Color(0xFF00778A),
+            Color(0xFF3B66E8),
+            Color(0xFF6D28D9),
+          ],
           illustration: RecapIllustrations.cardShopping(),
           kicker: 'TU RITUAL SEMANAL',
           titleSpans: <InlineSpan>[
@@ -604,7 +624,11 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       slides.add(
         _RecapSlideSpec(
           id: 'merchants_${d.year}',
-          gradientColors: const <Color>[Color(0xFF1E1B4B), Color(0xFF0F172A)],
+          gradientColors: const <Color>[
+            Color(0xFF3E1F8C),
+            Color(0xFF1E3FA8),
+            Color(0xFF090D16),
+          ],
           illustration: RecapIllustrations.storeReceipt(),
           kicker: 'TUS HITOS DE COMPRA',
           titleSpans: fav != null
@@ -708,7 +732,11 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       slides.add(
         _RecapSlideSpec(
           id: 'daily_pace_${d.year}',
-          gradientColors: const <Color>[Color(0xFF0C4A6E), Color(0xFF1E1B4B)],
+          gradientColors: const <Color>[
+            Color(0xFF056173),
+            Color(0xFF2347BA),
+            Color(0xFF1A1446),
+          ],
           illustration: RecapIllustrations.dailyPulse(),
           kicker: 'TU RITMO DIARIO',
           titleSpans: <InlineSpan>[
@@ -754,9 +782,9 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
       _RecapSlideSpec(
         id: 'persona_${d.year}',
         gradientColors: const <Color>[
-          Color(0xFF1E1B4B),
-          Color(0xFF001CB8),
-          Color(0xFF064E3B),
+          Color(0xFF007E8E),
+          Color(0xFF3B66E8),
+          Color(0xFF7B2CBF),
         ],
         illustration: RecapIllustrations.shieldPersona(),
         kicker: 'TU PERFIL EN ${d.year}',
@@ -810,7 +838,7 @@ class _FinancialRecapPageState extends State<FinancialRecapPage>
         : null;
     final List<Color> bgColors =
         current?.gradientColors ??
-        const <Color>[Color(0xFF001CB8), Color(0xFF00107A), Color(0xFF000A4D)];
+        const <Color>[Color(0xFF054A5E), Color(0xFF1F42B8), Color(0xFF531F9E)];
 
     final int currentYear = DateTime.now().year;
     final List<int> selectableYears = <int>[

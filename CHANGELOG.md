@@ -2,6 +2,12 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.9] - 2026-12-18
+
+### Changed
+- **Visibilidad estacional del Recap:** el botón de la barra superior y la tarjeta banner en Inicio se muestran únicamente del 15 de diciembre al 15 de enero de cada año (apuntando al año recién cerrado en enero), manteniendo el acceso permanente en el menú lateral.
+- **Identidad visual del Recap:** nuevos degradados y acentos alineados con la paleta oficial del logo de Vibenance (cian `#00CED8`, azul `#4374F8` y violeta `#8C38FF`) en la tarjeta banner, las 9 slides y sus ilustraciones SVG.
+
 ## [1.0.8] - 2026-12-18
 
 ### Added
