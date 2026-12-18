@@ -2,6 +2,12 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.8] - 2026-12-18
+
+### Added
+- **Recap financiero anual en formato Stories:** nuevo resumen interactivo del año accesible desde Inicio y el menú lateral con balance anual, mes de mayor ahorro, racha en positivo, mes de menor y mayor gasto, podio de categorías, día de la semana con más compras, comercio habitual, mayor gasto individual, días a 0 € y perfil financiero.
+- **Compartir tarjetas y selector de año:** exportación directa de cualquier tarjeta del Recap como imagen PNG mediante la hoja de compartir del sistema, soporte para cambiar de año y respeto al modo ocultar importes.
+
 ## [1.0.7] - 2026-11-25
 
 ### Added

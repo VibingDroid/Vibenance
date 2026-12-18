@@ -12,6 +12,7 @@ import 'package:vibenance/offline_cache.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/transactions.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
+import 'package:vibenance/pages/recap.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
 
@@ -144,6 +145,33 @@ class _HomeSummaryState extends State<HomeSummary>
       } catch (_) {}
     }
     _future = _fetch();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.key == null) return;
+      context.read<PageActions>().set(widget.key!, <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: TextButton.icon(
+            onPressed: () => FinancialRecapPage.open(context),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: FtColors.primary.withValues(alpha: 0.14),
+              foregroundColor: FtColors.primaryOf(context),
+              shape: const StadiumBorder(),
+            ),
+            icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+            label: Text(
+              'Recap ${DateTime.now().year}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ]);
+    });
   }
 
   @override
@@ -395,6 +423,11 @@ class _HomeSummaryState extends State<HomeSummary>
                 income: data.income,
                 expense: data.expense,
                 history: data.history,
+              ),
+              const SizedBox(height: 12),
+              _RecapBannerCard(
+                year: DateTime.now().year,
+                onTap: () => FinancialRecapPage.open(context),
               ),
               const SizedBox(height: 16),
               Padding(
@@ -875,5 +908,87 @@ class _SparklineBackgroundPainter extends CustomPainter {
       }
     }
     return false;
+  }
+}
+
+/// Tarjeta compacta de acceso al Recap financiero anual en formato Stories.
+class _RecapBannerCard extends StatelessWidget {
+  const _RecapBannerCard({required this.year, required this.onTap});
+
+  final int year;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FtTheme.radius),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: Ink(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[Color(0xFF001CB8), Color(0xFF0F172A)],
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.22),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.auto_awesome_rounded,
+                    color: Color(0xFFFDE047),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Tu Recap financiero $year',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Ahorro, podio de gastos y curiosidades en stories',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.78),
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

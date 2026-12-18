@@ -12,6 +12,7 @@ import 'package:vibenance/pages/ai_categorizer.dart';
 import 'package:vibenance/pages/categories.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/piggybanks.dart';
+import 'package:vibenance/pages/recap.dart';
 import 'package:vibenance/pages/settings.dart';
 import 'package:vibenance/pages/settings/importer.dart';
 import 'package:vibenance/services/push_notification_service.dart';
@@ -213,6 +214,12 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
           const Icon(Icons.auto_awesome),
         ),
       const NavDestination(
+        "Recap financiero",
+        FinancialRecapPage(),
+        Icon(Icons.auto_stories_outlined),
+        Icon(Icons.auto_stories),
+      ),
+      const NavDestination(
         "Importación bancaria",
         SettingsImporter(),
         Icon(Icons.cloud_sync_outlined),
@@ -238,6 +245,8 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
           ),
         ),
       );
+    } else if (navDestinations[index].pageHandler is FinancialRecapPage) {
+      FinancialRecapPage.open(context);
     } else if (navDestinations[index].pageHandler is SettingsImporter) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
