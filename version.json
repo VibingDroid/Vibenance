@@ -1,6 +1,6 @@
 {
-  "version": "1.0.9 (build 14)",
-  "versionCode": 143,
-  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.9/vibenance-arm64-v8a.apk",
-  "changelog": "### Changed\n- **Visibilidad estacional del Recap:** el botón de la barra superior y la tarjeta banner en Inicio se muestran únicamente del 15 de diciembre al 15 de enero de cada año (apuntando al año recién cerrado en enero), manteniendo el acceso permanente en el menú lateral.\n- **Identidad visual del Recap:** nuevos degradados y acentos alineados con la paleta oficial del logo de Vibenance (cian `#00CED8`, azul `#4374F8` y violeta `#8C38FF`) en la tarjeta banner, las 9 slides y sus ilustraciones SVG."
+  "version": "1.0.10 (build 15)",
+  "versionCode": 153,
+  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.10/vibenance-arm64-v8a.apk",
+  "changelog": "### Changed\n- **Sincronización categoría–presupuesto en movimientos:** al cambiar la categoría de un gasto (tanto en la ficha de consulta como en el formulario de edición), se actualiza automáticamente el presupuesto coincidente si existe.\n- **Presupuesto en solo lectura:** el campo de presupuesto pasa a mostrarse únicamente de forma informativa (no editable) en la ficha de consulta, en los desgloses y en el formulario de edición."
 }
