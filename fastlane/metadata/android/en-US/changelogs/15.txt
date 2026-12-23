@@ -1,0 +1,1 @@
+Automatic sync between category and budget on transactions: changing a withdrawal category updates the matching budget automatically, and the budget field is now read-only.

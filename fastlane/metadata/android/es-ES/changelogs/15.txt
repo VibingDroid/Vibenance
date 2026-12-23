@@ -1,0 +1,1 @@
+Sincronización automática entre categoría y presupuesto en los movimientos: al cambiar la categoría de un gasto se asigna el presupuesto coincidente y el campo de presupuesto pasa a mostrarse solo en modo lectura.

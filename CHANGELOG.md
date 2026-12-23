@@ -2,6 +2,12 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.10] - 2026-12-23
+
+### Changed
+- **Sincronización categoría–presupuesto en movimientos:** al cambiar la categoría de un gasto (tanto en la ficha de consulta como en el formulario de edición), se actualiza automáticamente el presupuesto coincidente si existe.
+- **Presupuesto en solo lectura:** el campo de presupuesto pasa a mostrarse únicamente de forma informativa (no editable) en la ficha de consulta, en los desgloses y en el formulario de edición.
+
 ## [1.0.9] - 2026-12-18
 
 ### Changed
