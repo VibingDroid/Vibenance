@@ -25,6 +25,7 @@ import 'package:vibenance/notificationlistener.dart';
 import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/pages/transaction/attachments.dart';
 import 'package:vibenance/pages/transaction/bill.dart';
+import 'package:vibenance/pages/transaction/budget_select.dart';
 import 'package:vibenance/pages/transaction/currencies.dart';
 import 'package:vibenance/pages/transaction/delete.dart';
 import 'package:vibenance/pages/transaction/piggy.dart';
@@ -924,6 +925,18 @@ class _TransactionPageState extends State<TransactionPage>
                 });
                 // Fires calculation of text fields
                 FocusScope.of(context).unfocus();
+                // Keep budget synchronized with category when a matching budget exists
+                if (_transactionType == .withdrawal) {
+                  for (int i = 0; i < _localAmounts.length; i++) {
+                    final String? matchedBudget = await findMatchingBudgetName(
+                      api,
+                      _categoryTextControllers[i].text,
+                    );
+                    if (matchedBudget != null) {
+                      _budgetTextControllers[i].text = matchedBudget;
+                    }
+                  }
+                }
                 late Response<TransactionSingle> resp;
 
                 // Update existing transaction
@@ -1924,6 +1937,8 @@ class _TransactionPageState extends State<TransactionPage>
               child: TransactionCategory(
                 textController: _categoryTextControllers[0],
                 focusNode: _categoryFocusNodes[0],
+                onSelected: (String value) => _syncBudgetForCategory(0, value),
+                onChanged: (String value) => _syncBudgetForCategory(0, value),
               ),
             ),
           ],
@@ -2000,6 +2015,45 @@ class _TransactionPageState extends State<TransactionPage>
     );
 
     return childs;
+  }
+
+  Future<void> _syncBudgetForCategory(int index, String categoryName) async {
+    if (_transactionType != .withdrawal ||
+        index < 0 ||
+        index >= _budgetTextControllers.length ||
+        index >= _categoryTextControllers.length) {
+      return;
+    }
+
+    final String requested = categoryName.trim();
+    if (requested.isEmpty) {
+      if (mounted && _budgetTextControllers[index].text.isNotEmpty) {
+        setState(() {
+          _budgetTextControllers[index].text = "";
+        });
+      }
+      return;
+    }
+
+    final FireflyIii api = context.read<FireflyService>().api;
+    final String? matchedBudget = await findMatchingBudgetName(api, requested);
+    if (!mounted ||
+        matchedBudget == null ||
+        index >= _budgetTextControllers.length ||
+        index >= _categoryTextControllers.length) {
+      return;
+    }
+
+    if (_categoryTextControllers[index].text.trim().toLowerCase() !=
+        requested.toLowerCase()) {
+      return;
+    }
+
+    if (_budgetTextControllers[index].text != matchedBudget) {
+      setState(() {
+        _budgetTextControllers[index].text = matchedBudget;
+      });
+    }
   }
 
   void checkAccountCurrency(AutocompleteAccount option, bool isSource) {
@@ -2321,6 +2375,10 @@ class _TransactionPageState extends State<TransactionPage>
                   TransactionCategory(
                     textController: _categoryTextControllers[i],
                     focusNode: _categoryFocusNodes[i],
+                    onSelected: (String value) =>
+                        _syncBudgetForCategory(i, value),
+                    onChanged: (String value) =>
+                        _syncBudgetForCategory(i, value),
                   ),
                   hDivider,
                   // Budget (for withdrawals)
@@ -2822,10 +2880,14 @@ class TransactionCategory extends StatelessWidget {
     super.key,
     required this.textController,
     required this.focusNode,
+    this.onSelected,
+    this.onChanged,
   });
 
   final TextEditingController textController;
   final FocusNode focusNode;
+  final void Function(String)? onSelected;
+  final void Function(String)? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2843,6 +2905,8 @@ class TransactionCategory extends StatelessWidget {
             labelIcon: Icons.assignment,
             textController: textController,
             focusNode: focusNode,
+            onSelected: onSelected,
+            onChanged: onChanged,
             optionsBuilder: (TextEditingValue textEditingValue) async {
               try {
                 unawaited(fetchOp?.cancel());
@@ -2884,7 +2948,7 @@ class TransactionCategory extends StatelessWidget {
   }
 }
 
-class TransactionBudget extends StatefulWidget {
+class TransactionBudget extends StatelessWidget {
   const TransactionBudget({
     super.key,
     required this.textController,
@@ -2895,109 +2959,21 @@ class TransactionBudget extends StatefulWidget {
   final FocusNode focusNode;
 
   @override
-  State<TransactionBudget> createState() => _TransactionBudgetState();
-}
-
-class _TransactionBudgetState extends State<TransactionBudget> {
-  final Logger log = Logger("Pages.Transaction.Budget");
-
-  // Initial string is empty, as we expect it to be ok
-  // (either empty or loaded from db)
-  String? _budgetId = "";
-
-  @override
-  void initState() {
-    super.initState();
-
-    widget.focusNode.addListener(() async {
-      if (widget.focusNode.hasFocus) {
-        return;
-      }
-      if (widget.textController.text.isEmpty) {
-        setState(() {
-          _budgetId = "";
-        });
-        return;
-      }
-      try {
-        final FireflyIii api = context.read<FireflyService>().api;
-        final Response<AutocompleteBudgetArray> response = await api
-            .v1AutocompleteBudgetsGet(query: widget.textController.text);
-        apiThrowErrorIfEmpty(response, mounted ? context : null);
-
-        if (response.body!.isEmpty ||
-            (response.body!.length > 1 &&
-                response.body!.first.name != widget.textController.text)) {
-          setState(() {
-            _budgetId = null;
-          });
-        } else {
-          widget.textController.text = response.body!.first.name;
-          setState(() {
-            _budgetId = response.body!.first.id;
-          });
-        }
-      } catch (e, stackTrace) {
-        log.severe("Error while fetching autocomplete from API", e, stackTrace);
-      }
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    CancelableOperation<Response<AutocompleteBudgetArray>>? fetchOp;
-
-    log.finest(() => "build()");
     return Row(
       children: <Widget>[
         Expanded(
-          child: AutoCompleteText<AutocompleteBudget>(
-            disabled: _savingInProgress,
-            labelText: S.of(context).generalBudget,
-            labelIcon: Icons.payments,
-            textController: widget.textController,
-            focusNode: widget.focusNode,
-            errorText: _budgetId == null
-                ? S.of(context).transactionErrorInvalidBudget
-                : null,
-            errorIconOnly: true,
-            displayStringForOption: (AutocompleteBudget option) => option.name,
-            onSelected: (AutocompleteBudget option) {
-              setState(() {
-                _budgetId = option.id;
-              });
-            },
-            optionsBuilder: (TextEditingValue textEditingValue) async {
-              try {
-                unawaited(fetchOp?.cancel());
-
-                final FireflyIii api = context.read<FireflyService>().api;
-                fetchOp =
-                    CancelableOperation<
-                      Response<AutocompleteBudgetArray>
-                    >.fromFuture(
-                      api.v1AutocompleteBudgetsGet(
-                        query: textEditingValue.text,
-                      ),
-                    );
-                final Response<AutocompleteBudgetArray>? response =
-                    await fetchOp?.valueOrCancellation();
-                if (response == null) {
-                  // Cancelled
-                  return const Iterable<AutocompleteBudget>.empty();
-                }
-                apiThrowErrorIfEmpty(response, mounted ? context : null);
-
-                return response.body!;
-              } catch (e, stackTrace) {
-                log.severe(
-                  "Error while fetching autocomplete from API",
-                  e,
-                  stackTrace,
-                );
-                return const Iterable<AutocompleteBudget>.empty();
-              }
-            },
+          child: TextFormField(
+            controller: textController,
+            focusNode: focusNode,
+            readOnly: true,
+            enabled: false,
+            decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              labelText: S.of(context).generalBudget,
+              icon: const Icon(Icons.payments),
+              filled: true,
+            ),
           ),
         ),
       ],

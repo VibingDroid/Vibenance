@@ -66,19 +66,38 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
       final FireflyIii api = context.read<FireflyService>().api;
       final String id = _transaction.id;
 
+      final bool hasWithdrawalTarget = _transaction.attributes.transactions
+          .asMap()
+          .entries
+          .any(
+            (MapEntry<int, TransactionSplit> e) =>
+                (splitIndex == null || splitIndex == e.key) &&
+                e.value.type == TransactionTypeProperty.withdrawal,
+          );
+      final String? matchedBudget = hasWithdrawalTarget
+          ? await findMatchingBudgetName(api, newCategoryName)
+          : null;
+
       final List<TransactionSplitUpdate> txS = <TransactionSplitUpdate>[];
       for (int i = 0; i < _transaction.attributes.transactions.length; i++) {
         final TransactionSplit oldSplit =
             _transaction.attributes.transactions[i];
 
-        final String cat = (splitIndex == null || splitIndex == i)
+        final bool isTarget = splitIndex == null || splitIndex == i;
+        final String cat = isTarget
             ? newCategoryName
             : (oldSplit.categoryName ?? "");
+        final String budget =
+            (isTarget &&
+                oldSplit.type == TransactionTypeProperty.withdrawal &&
+                matchedBudget != null)
+            ? matchedBudget
+            : (oldSplit.budgetName ?? "");
 
         final TransactionSplitUpdate txSs = TransactionSplitUpdate(
           amount: oldSplit.amount,
           billId: oldSplit.billId ?? "0",
-          budgetName: oldSplit.budgetName ?? "",
+          budgetName: budget,
           categoryName: cat,
           date: oldSplit.date,
           description: oldSplit.description,
@@ -127,79 +146,6 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text("Error al recategorizar")));
-    }
-  }
-
-  Future<void> _updateBudget(String? newBudgetName, {int? splitIndex}) async {
-    setState(() {
-      _isUpdating = true;
-    });
-
-    try {
-      final FireflyIii api = context.read<FireflyService>().api;
-      final String id = _transaction.id;
-
-      final List<TransactionSplitUpdate> txS = <TransactionSplitUpdate>[];
-      for (int i = 0; i < _transaction.attributes.transactions.length; i++) {
-        final TransactionSplit oldSplit =
-            _transaction.attributes.transactions[i];
-
-        final String budget = (splitIndex == null || splitIndex == i)
-            ? (newBudgetName ?? "")
-            : (oldSplit.budgetName ?? "");
-
-        final TransactionSplitUpdate txSs = TransactionSplitUpdate(
-          amount: oldSplit.amount,
-          billId: oldSplit.billId ?? "0",
-          budgetName: budget,
-          categoryName: oldSplit.categoryName ?? "",
-          date: oldSplit.date,
-          description: oldSplit.description,
-          destinationName: oldSplit.destinationName ?? "",
-          foreignAmount: oldSplit.foreignCurrencyId != null
-              ? oldSplit.foreignAmount ?? "0"
-              : "0",
-          foreignCurrencyId: oldSplit.foreignCurrencyId,
-          notes: oldSplit.notes ?? "",
-          order: i,
-          sourceName: oldSplit.sourceName ?? "",
-          tags: oldSplit.tags ?? <String>[],
-          transactionJournalId: oldSplit.transactionJournalId ?? "0",
-          type: oldSplit.type,
-          reconciled: oldSplit.reconciled ?? false,
-        );
-
-        txS.add(_txFilterSameFields(txSs, oldSplit));
-      }
-
-      final TransactionUpdate txUpdate = TransactionUpdate(
-        groupTitle: _transaction.attributes.groupTitle,
-        transactions: txS,
-      );
-
-      final Response<TransactionSingle> resp = await api.v1TransactionsIdPut(
-        id: id,
-        body: txUpdate,
-      );
-      if (resp.isSuccessful && resp.body != null) {
-        await _reloadTransaction();
-      } else {
-        setState(() {
-          _isUpdating = false;
-        });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Error al actualizar presupuesto")),
-        );
-      }
-    } catch (e) {
-      setState(() {
-        _isUpdating = false;
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Error al actualizar presupuesto")),
-      );
     }
   }
 
@@ -374,49 +320,27 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
           ),
           if (splitShowBudget) ...<Widget>[
             const SizedBox(height: 8),
-            InkWell(
-              onTap: _isUpdating
-                  ? null
-                  : () async {
-                      final BudgetSelectResult? result =
-                          await BudgetSelectPage.show(
-                            context,
-                            selectedBudgetName: splitBudget,
-                          );
-                      if (result == null) return;
-                      final String? newBudget = result.budget?.attributes.name;
-                      if (newBudget != splitBudget) {
-                        await _updateBudget(newBudget, splitIndex: index);
-                      }
-                    },
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.pie_chart_outline,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.secondary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        splitHasBudget
-                            ? splitBudget
-                            : S.of(context).generalUnknown,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.secondary,
-                        ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.pie_chart_outline,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.secondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      splitHasBudget
+                          ? splitBudget
+                          : S.of(context).generalUnknown,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.secondary,
                       ),
                     ),
-                    Icon(
-                      Icons.chevron_right,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -702,62 +626,39 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                   ),
                   const Divider(height: 1),
 
-                  // Budget
+                  // Budget (read-only, synced with category)
                   if (showBudget) ...<Widget>[
-                    InkWell(
-                      onTap: _isUpdating
-                          ? null
-                          : () async {
-                              final BudgetSelectResult? result =
-                                  await BudgetSelectPage.show(
-                                    context,
-                                    selectedBudgetName: budget,
-                                  );
-                              if (result == null) return;
-                              final String? newBudget =
-                                  result.budget?.attributes.name;
-                              if (newBudget != budget) {
-                                await _updateBudget(newBudget);
-                              }
-                            },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16.0),
-                        child: Row(
-                          children: <Widget>[
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.secondary.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Icon(
-                                Icons.pie_chart_outline,
-                                color: Theme.of(context).colorScheme.secondary,
-                                size: 20,
-                              ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16.0),
+                      child: Row(
+                        children: <Widget>[
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.secondary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Text(
-                                hasBudget
-                                    ? budget
-                                    : S.of(context).generalUnknown,
-                                style: Theme.of(context).textTheme.bodyLarge
-                                    ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurface,
-                                    ),
-                              ),
+                            child: Icon(
+                              Icons.pie_chart_outline,
+                              color: Theme.of(context).colorScheme.secondary,
+                              size: 20,
                             ),
-                            Icon(
-                              Icons.chevron_right,
-                              color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Text(
+                              hasBudget ? budget : S.of(context).generalUnknown,
+                              style: Theme.of(context).textTheme.bodyLarge
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                     const Divider(height: 1),

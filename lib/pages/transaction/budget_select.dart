@@ -7,6 +7,34 @@ import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.d
 import 'package:vibenance/theme.dart';
 import 'package:vibenance/widgets/category_icon.dart';
 
+/// Busca un presupuesto cuyo nombre coincida (sin distinguir mayúsculas/minúsculas)
+/// con [categoryName].
+/// Devuelve el nombre exacto del presupuesto, `""` si no existe coincidencia o
+/// la categoría está vacía, y `null` si la consulta a la API falla.
+Future<String?> findMatchingBudgetName(
+  FireflyIii api,
+  String categoryName,
+) async {
+  final String trimmed = categoryName.trim();
+  if (trimmed.isEmpty) return "";
+  final String normalized = trimmed.toLowerCase();
+
+  try {
+    final Response<AutocompleteBudgetArray> response = await api
+        .v1AutocompleteBudgetsGet(query: trimmed);
+    if (!response.isSuccessful || response.body == null) return null;
+
+    for (final AutocompleteBudget budget in response.body!) {
+      if (budget.name.trim().toLowerCase() == normalized) {
+        return budget.name;
+      }
+    }
+    return "";
+  } catch (_) {
+    return null;
+  }
+}
+
 class BudgetSelectResult {
   final BudgetRead? budget;
 
