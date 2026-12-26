@@ -1,0 +1,1 @@
+Pantalla de configuración reorganizada en tarjetas agrupadas por secciones (Apariencia, Privacidad y seguridad, Servidor y servicios, Notificaciones y Aplicación), nueva vista dedicada para el Clasificador IA, acceso directo a Importación bancaria y control de ocultar importes desde Ajustes.

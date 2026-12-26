@@ -1,0 +1,1 @@
+Reorganized Settings screen with grouped cards by category (Appearance, Privacy & Security, Server & Services, Notifications, and App), a dedicated AI Categorizer settings page, direct shortcut to Bank Import, and an inline hide-amounts toggle.

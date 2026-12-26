@@ -2,6 +2,14 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.11] - 2026-12-26
+
+### Changed
+- **Pantalla de configuración reorganizada:** nuevo diseño con tarjetas agrupadas en cinco secciones claras (*Apariencia y visualización*, *Privacidad y seguridad*, *Servidor y servicios*, *Notificaciones* y *Aplicación*), iconos con insignias semánticas, indicadores de estado y tarjeta de versión *by VibingDroid*.
+- **Clasificador IA en pantalla dedicada:** la configuración de URL, API Key (con botón mostrar/ocultar), prueba de conexión con aviso visual y notificaciones de revisión pasa a una subpantalla propia para despejar los ajustes principales.
+- **Accesos y controles mejorados:** nuevo interruptor de *Ocultar importes* en *Privacidad y seguridad*, acceso directo a *Importación bancaria*, entrada explícita para *Registros de depuración* y etiquetas legibles de idioma.
+- **Notificaciones push:** subpantalla adaptada al mismo estilo de tarjetas agrupadas por *Tipos de aviso* y *Estado y diagnóstico*.
+
 ## [1.0.10] - 2026-12-23
 
 ### Changed
