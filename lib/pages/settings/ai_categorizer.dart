@@ -4,28 +4,40 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
-import 'package:vibenance/pages/settings.dart';
+import 'package:vibenance/pages/settings/widgets.dart';
 import 'package:vibenance/services/ai_categorizer.dart';
 import 'package:vibenance/services/push_notification_service.dart';
 import 'package:vibenance/settings.dart';
+import 'package:vibenance/theme.dart';
 
 final Logger log = Logger("Pages.Settings.AICategorizer");
 
-class AICategorizerSettingsSection extends StatefulWidget {
-  const AICategorizerSettingsSection({super.key});
+enum _ConnectionTestKind { success, warning, error }
 
-  @override
-  State<AICategorizerSettingsSection> createState() =>
-      _AICategorizerSettingsSectionState();
+class _ConnectionTestResult {
+  const _ConnectionTestResult(this.kind, this.message);
+
+  final _ConnectionTestKind kind;
+  final String message;
 }
 
-class _AICategorizerSettingsSectionState
-    extends State<AICategorizerSettingsSection> {
+class AICategorizerSettingsPage extends StatefulWidget {
+  const AICategorizerSettingsPage({super.key});
+
+  @override
+  State<AICategorizerSettingsPage> createState() =>
+      _AICategorizerSettingsPageState();
+}
+
+class _AICategorizerSettingsPageState extends State<AICategorizerSettingsPage> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _keyController = TextEditingController();
   final FocusNode _urlFocusNode = FocusNode();
   final FocusNode _keyFocusNode = FocusNode();
   bool _testing = false;
+  bool _obscureKey = true;
+  bool _controllersInitialized = false;
+  _ConnectionTestResult? _testResult;
   Future<bool>? _reviewPushFuture;
 
   @override
@@ -41,13 +53,11 @@ class _AICategorizerSettingsSectionState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final SettingsProvider settings = context.read<SettingsProvider>();
-    if (_urlController.text != settings.aiCategorizerUrl) {
+    if (!_controllersInitialized) {
+      final SettingsProvider settings = context.read<SettingsProvider>();
       _urlController.text = settings.aiCategorizerUrl;
-    }
-    final String keyText = settings.aiCategorizerKey ?? "";
-    if (_keyController.text != keyText) {
-      _keyController.text = keyText;
+      _keyController.text = settings.aiCategorizerKey ?? "";
+      _controllersInitialized = true;
     }
   }
 
@@ -78,9 +88,13 @@ class _AICategorizerSettingsSectionState
     await settings.setAICategorizerKey(key.isEmpty ? null : key);
   }
 
-  Future<void> _testConnection() async {
+  Future<void> _saveAll() async {
     await _saveUrl();
     await _saveKey();
+  }
+
+  Future<void> _testConnection() async {
+    await _saveAll();
     if (!mounted) return;
 
     final SettingsProvider settings = context.read<SettingsProvider>();
@@ -88,12 +102,18 @@ class _AICategorizerSettingsSectionState
 
     if (!settings.aiCategorizerEnabled) {
       messenger.showSnackBar(
-        const SnackBar(content: Text("Activa el clasificador antes de probar")),
+        const SnackBar(
+          content: Text("Activa el clasificador antes de probar"),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
       return;
     }
 
-    setState(() => _testing = true);
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
     try {
       final AICategorizerClient client = AICategorizerClient(
         baseUrl: settings.aiCategorizerUrl,
@@ -102,30 +122,51 @@ class _AICategorizerSettingsSectionState
       final AICategorizerConfig config = await client.getConfig();
       if (!mounted) return;
       if (config.configured) {
+        final String text =
+            "Conectado correctamente · Proveedor: ${config.aiProvider}";
+        setState(() {
+          _testResult = _ConnectionTestResult(
+            _ConnectionTestKind.success,
+            text,
+          );
+        });
         messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              "Conectado. Configurado: ${config.configured} • Proveedor: ${config.aiProvider}",
-            ),
-          ),
+          SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
         );
       } else {
+        const String text =
+            "Conectado, pero el clasificador no está configurado. Revisa la configuración del servicio.";
+        setState(() {
+          _testResult = const _ConnectionTestResult(
+            _ConnectionTestKind.warning,
+            text,
+          );
+        });
         messenger.showSnackBar(
           const SnackBar(
-            content: Text(
-              "Conectado, pero el clasificador no está configurado. Revisa la configuración del servicio.",
-            ),
+            content: Text(text),
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
     } on AICategorizerException catch (e) {
       if (!mounted) return;
+      final String text = "Error de conexión: ${e.message}";
+      setState(() {
+        _testResult = _ConnectionTestResult(_ConnectionTestKind.error, text);
+      });
       messenger.showSnackBar(
-        SnackBar(content: Text("Error de conexión: ${e.message}")),
+        SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
       );
     } catch (e) {
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text("Error de conexión: $e")));
+      final String text = "Error de conexión: $e";
+      setState(() {
+        _testResult = _ConnectionTestResult(_ConnectionTestKind.error, text);
+      });
+      messenger.showSnackBar(
+        SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+      );
     } finally {
       if (mounted) {
         setState(() => _testing = false);
@@ -148,114 +189,231 @@ class _AICategorizerSettingsSectionState
   Widget build(BuildContext context) {
     final SettingsProvider settings = context.watch<SettingsProvider>();
     final bool enabled = settings.aiCategorizerEnabled;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color aiColor = isDark ? FtColors.aiLayerDark : FtColors.aiLayer;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        const SettingsSectionHeader(title: "Clasificador IA"),
-        SwitchListTile.adaptive(
-          title: const Text("Activar clasificador IA"),
-          subtitle: const Text("Usar FireflyIII-AI-Categorizer"),
-          value: enabled,
-          secondary: const CircleAvatar(child: Icon(Icons.auto_awesome)),
-          onChanged: (bool value) => settings.setAICategorizerEnabled(value),
-        ),
-        if (enabled) ...<Widget>[
-          if (!kIsWeb && Platform.isAndroid && _reviewPushFuture != null)
-            FutureBuilder<bool>(
-              future: _reviewPushFuture,
-              builder: (BuildContext context, AsyncSnapshot<bool> snapshot) {
-                final bool notifyReview = snapshot.data ?? true;
-                return SwitchListTile.adaptive(
-                  title: const Text("Notificar revisiones pendientes"),
-                  subtitle: const Text(
-                    "Recibir aviso push cuando haya movimientos con revisión manual pendiente",
+    return PopScope(
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) {
+          _saveAll();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text("Clasificador IA")),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          primary: false,
+          children: <Widget>[
+            SettingsSection(
+              title: "Estado",
+              icon: Icons.auto_awesome_outlined,
+              footer:
+                  "Conecta una instancia de FireflyIII-AI-Categorizer para categorizar automáticamente tus movimientos y revisar los pendientes desde la app.",
+              children: <Widget>[
+                SwitchListTile.adaptive(
+                  title: const Text("Activar clasificador IA"),
+                  subtitle: const Text("Usar FireflyIII-AI-Categorizer"),
+                  value: enabled,
+                  secondary: SettingsIconBadge(
+                    icon: Icons.auto_awesome_rounded,
+                    color: aiColor,
                   ),
-                  value: notifyReview,
-                  secondary: CircleAvatar(
-                    child: Icon(
-                      notifyReview
-                          ? Icons.notifications_active_outlined
-                          : Icons.notifications_off_outlined,
+                  onChanged: (bool value) =>
+                      settings.setAICategorizerEnabled(value),
+                ),
+              ],
+            ),
+            if (enabled) ...<Widget>[
+              SettingsSection(
+                title: "Conexión",
+                icon: Icons.link_rounded,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        TextField(
+                          controller: _urlController,
+                          focusNode: _urlFocusNode,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          onSubmitted: (_) => _saveUrl(),
+                          decoration: InputDecoration(
+                            labelText: "URL del clasificador",
+                            hintText: "http://127.0.0.1:3000",
+                            prefixIcon: const Icon(Icons.link_rounded),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                FtTheme.radiusSmall,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: _keyController,
+                          focusNode: _keyFocusNode,
+                          obscureText: _obscureKey,
+                          textInputAction: TextInputAction.done,
+                          autocorrect: false,
+                          onSubmitted: (_) => _saveKey(),
+                          decoration: InputDecoration(
+                            labelText: "API Key / token (opcional)",
+                            helperText:
+                                "Bearer token o par TokenID.Token para proxy SSO (ej: id.secreto)",
+                            helperMaxLines: 2,
+                            prefixIcon: const Icon(Icons.vpn_key_outlined),
+                            suffixIcon: IconButton(
+                              tooltip: _obscureKey
+                                  ? "Mostrar clave"
+                                  : "Ocultar clave",
+                              icon: Icon(
+                                _obscureKey
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _obscureKey = !_obscureKey),
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                FtTheme.radiusSmall,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.tonalIcon(
+                          icon: _testing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator.adaptive(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.network_check_rounded),
+                          label: Text(
+                            _testing ? "Probando..." : "Probar conexión",
+                          ),
+                          onPressed: _testing ? null : _testConnection,
+                        ),
+                        if (_testResult != null) ...<Widget>[
+                          const SizedBox(height: 12),
+                          _ConnectionTestBanner(
+                            result: _testResult!,
+                            scheme: scheme,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  onChanged: snapshot.connectionState == ConnectionState.done
-                      ? (bool value) async {
-                          await PushNotificationService().setReviewEnabled(
-                            value,
-                          );
-                          if (mounted) {
-                            setState(() {
-                              _reviewPushFuture = PushNotificationService()
-                                  .isReviewEnabled();
-                            });
-                          }
-                        }
-                      : null,
-                );
-              },
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 24.0,
-              vertical: 4.0,
-            ),
-            child: TextField(
-              controller: _urlController,
-              focusNode: _urlFocusNode,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              decoration: const InputDecoration(
-                labelText: "URL del clasificador",
-                hintText: "http://127.0.0.1:3000",
-                prefixIcon: Icon(Icons.link),
+                ],
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 24.0,
-              vertical: 4.0,
-            ),
-            child: TextField(
-              controller: _keyController,
-              focusNode: _keyFocusNode,
-              obscureText: true,
-              autocorrect: false,
-              decoration: const InputDecoration(
-                labelText: "API Key / token (opcional)",
-                helperText:
-                    "Bearer token o par TokenID.Token para proxy SSO (ej: id.secreto)",
-                helperMaxLines: 2,
-                prefixIcon: Icon(Icons.vpn_key),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 24.0,
-              vertical: 8.0,
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.tonalIcon(
-                icon: _testing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator.adaptive(
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Icon(Icons.network_check),
-                label: Text(_testing ? "Probando..." : "Probar conexión"),
-                onPressed: _testing ? null : _testConnection,
+              if (!kIsWeb && Platform.isAndroid && _reviewPushFuture != null)
+                SettingsSection(
+                  title: "Avisos",
+                  icon: Icons.notifications_none_rounded,
+                  children: <Widget>[
+                    FutureBuilder<bool>(
+                      future: _reviewPushFuture,
+                      builder: (BuildContext context, AsyncSnapshot<bool> snap) {
+                        final bool notifyReview = snap.data ?? true;
+                        final Color badgeColor = notifyReview
+                            ? FtColors.warningOf(context)
+                            : scheme.onSurfaceVariant;
+                        return SwitchListTile.adaptive(
+                          title: const Text("Notificar revisiones pendientes"),
+                          subtitle: const Text(
+                            "Aviso push cuando haya movimientos con revisión manual pendiente",
+                          ),
+                          value: notifyReview,
+                          secondary: SettingsIconBadge(
+                            icon: notifyReview
+                                ? Icons.notifications_active_outlined
+                                : Icons.notifications_off_outlined,
+                            color: badgeColor,
+                          ),
+                          onChanged:
+                              snap.connectionState == ConnectionState.done
+                              ? (bool value) async {
+                                  await PushNotificationService()
+                                      .setReviewEnabled(value);
+                                  if (mounted) {
+                                    setState(() {
+                                      _reviewPushFuture =
+                                          PushNotificationService()
+                                              .isReviewEnabled();
+                                    });
+                                  }
+                                }
+                              : null,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionTestBanner extends StatelessWidget {
+  const _ConnectionTestBanner({required this.result, required this.scheme});
+
+  final _ConnectionTestResult result;
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final (Color color, IconData icon) = switch (result.kind) {
+      _ConnectionTestKind.success => (
+        FtColors.incomeOf(context),
+        Icons.check_circle_outline_rounded,
+      ),
+      _ConnectionTestKind.warning => (
+        FtColors.warningOf(context),
+        Icons.warning_amber_rounded,
+      ),
+      _ConnectionTestKind.error => (
+        FtColors.expenseOf(context),
+        Icons.error_outline_rounded,
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.16 : 0.10),
+        borderRadius: BorderRadius.circular(FtTheme.radiusSmall),
+        border: Border.all(
+          color: color.withValues(alpha: isDark ? 0.35 : 0.25),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              result.message,
+              style: TextStyle(
+                color: scheme.onSurface,
+                fontSize: 13,
+                height: 1.35,
               ),
             ),
           ),
         ],
-        const Divider(),
-      ],
+      ),
     );
   }
 }
