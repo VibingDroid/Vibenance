@@ -2,6 +2,11 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.14] - 2026-12-27
+
+### Fixed
+- **Creación y edición de Huchas (Piggy Banks):** corregido el error de validación al guardar huchas contra Firefly III 6.3+ enviando `transaction_currency_id`/`transaction_currency_code` (resueltos desde la primera cuenta seleccionada), `accounts.*.account_id`, `target_amount` (`0.00` cuando no hay meta), validación `target_date > start_date`, cadenas vacías en `PUT` para notas/grupo y detalle completo del mapa `errors` en el diálogo de error.
+
 ## [1.0.13] - 2026-12-27
 
 ### Added

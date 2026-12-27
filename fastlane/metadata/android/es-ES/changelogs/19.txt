@@ -1,0 +1,1 @@
+Corregido el error al crear y editar huchas (Piggy Banks) en Firefly III 6.3+: ahora se envían la divisa, el identificador de cuenta esperado (account_id), el importe objetivo y la validación de fecha meta posterior a la de inicio, además de mostrar el detalle completo de errores si falla el guardado.

@@ -1,0 +1,1 @@
+Fixed creating and editing Piggy Banks on Firefly III 6.3+: now sends transaction currency, expected account_id field, required target_amount, target_date > start_date validation, and displays detailed validation errors in the error dialog.

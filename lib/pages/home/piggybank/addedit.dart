@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:chopper/chopper.dart' show Response;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
@@ -146,24 +147,59 @@ class _PiggyAddEditDialogState extends State<PiggyAddEditDialog> {
   }
 
   Future<void> _pickDate({required bool isStart}) async {
-    final DateTime initial = isStart ? _startDate : (_targetDate ?? _startDate);
+    final DateTime initial = isStart
+        ? _startDate
+        : (_targetDate ?? _startDate.add(const Duration(days: 1)));
+    final DateTime firstDate = isStart
+        ? DateTime(1970, 1, 2)
+        : _startDate.add(const Duration(days: 1));
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: initial,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      initialDate: initial.isBefore(firstDate) ? firstDate : initial,
+      firstDate: firstDate,
+      lastDate: DateTime(2038, 1, 16),
     );
     if (picked == null || !mounted) return;
     setState(() {
       if (isStart) {
         _startDate = picked;
-        if (_targetDate != null && _targetDate!.isBefore(_startDate)) {
-          _targetDate = _startDate;
+        if (_targetDate != null && !_targetDate!.isAfter(_startDate)) {
+          _targetDate = null;
         }
       } else {
         _targetDate = picked;
       }
     });
+  }
+
+  String _formatValidationError(String rawBody, String fallback) {
+    try {
+      final dynamic decoded = json.decode(rawBody);
+      if (decoded is Map<String, dynamic>) {
+        final String? message = decoded['message'] as String?;
+        final dynamic errors = decoded['errors'];
+        if (errors is Map<String, dynamic> && errors.isNotEmpty) {
+          final List<String> lines = <String>[];
+          for (final MapEntry<String, dynamic> entry in errors.entries) {
+            final dynamic val = entry.value;
+            if (val is List) {
+              for (final dynamic item in val) {
+                lines.add('• $item');
+              }
+            } else if (val != null) {
+              lines.add('• $val');
+            }
+          }
+          if (lines.isNotEmpty) {
+            return lines.join('\n');
+          }
+        }
+        if (message != null && message.isNotEmpty) {
+          return message;
+        }
+      }
+    } catch (_) {}
+    return fallback;
   }
 
   Future<void> _save() async {
@@ -176,117 +212,151 @@ class _PiggyAddEditDialogState extends State<PiggyAddEditDialog> {
       );
       return;
     }
+    if (_targetDate != null && !_targetDate!.isAfter(_startDate)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'La fecha objetivo debe ser posterior a la fecha de inicio.',
+          ),
+        ),
+      );
+      return;
+    }
 
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
 
     try {
-      final FireflyIii api = context.read<FireflyService>().api;
-      final CurrencyRead currency = context
-          .read<FireflyService>()
-          .defaultCurrency;
-      final int decimals = currency.attributes.decimalPlaces ?? 2;
+      final FireflyService service = context.read<FireflyService>();
+      final AuthUser? user = service.user;
+      if (user == null) {
+        throw Exception('No hay sesión activa.');
+      }
+      final CurrencyRead defaultCurrency = service.defaultCurrency;
+      final int decimals = defaultCurrency.attributes.decimalPlaces ?? 2;
+      final DateFormat apiDateFmt = DateFormat('yyyy-MM-dd');
 
       final String name = _nameController.text.trim();
       final double targetVal = NumberInput.evaluateAndUpdate(
         _targetAmountController,
         decimals: decimals,
       );
-      final String? targetAmount = targetVal > 0
+      // Firefly III API StoreRequest exige target_amount ('0.00' si no hay meta).
+      final String targetAmount = targetVal > 0
           ? targetVal.toStringAsFixed(decimals)
-          : null;
+          : 0.toStringAsFixed(decimals);
       final String groupTitle = _groupController.text.trim();
       final String notes = _notesController.text.trim();
 
-      final Response<PiggyBankSingle> resp;
-      if (_isEditing) {
-        final List<PiggyBankAccountUpdate> accounts = _selectedAccountIds
-            .map(
-              (String id) => PiggyBankAccountUpdate(
-                accountId: id,
-                currentAmount: _existingAmountsByAccount[id] ?? '0',
-              ),
-            )
-            .toList();
+      // Resolver divisa desde la primera cuenta seleccionada (o divisa por defecto).
+      final List<String> selectedIds = _selectedAccountIds.toList();
+      AccountRead? firstAccount;
+      for (final AccountRead acc in _assetAccounts) {
+        if (acc.id == selectedIds.first) {
+          firstAccount = acc;
+          break;
+        }
+      }
+      final String currencyId =
+          firstAccount?.attributes.currencyId ?? defaultCurrency.id;
+      final String currencyCode =
+          firstAccount?.attributes.currencyCode ??
+          defaultCurrency.attributes.code;
 
-        resp = await api.v1PiggyBanksIdPut(
-          id: widget.piggy!.id,
-          body: PiggyBankUpdate(
-            name: name,
-            accounts: accounts,
-            targetAmount: targetAmount,
-            startDate: DateTime(
-              _startDate.year,
-              _startDate.month,
-              _startDate.day,
-            ),
-            targetDate: _targetDate != null
-                ? DateTime(
-                    _targetDate!.year,
-                    _targetDate!.month,
-                    _targetDate!.day,
-                  )
-                : null,
-            active: _active,
-            notes: notes.isNotEmpty ? notes : null,
-            objectGroupTitle: groupTitle.isNotEmpty ? groupTitle : null,
-          ),
+      // Construimos el JSON directamente porque el modelo Swagger generado no
+      // incluye transaction_currency_id/code ni accounts.*.account_id en POST.
+      final Map<String, dynamic> payload;
+      final Uri uri;
+      if (_isEditing) {
+        uri = user.host.replace(
+          pathSegments: <String>[
+            ...user.host.pathSegments,
+            'v1',
+            'piggy-banks',
+            widget.piggy!.id,
+          ],
         );
+        payload = <String, dynamic>{
+          'name': name,
+          'accounts': selectedIds
+              .map(
+                (String id) => <String, dynamic>{
+                  'account_id': id,
+                  'current_amount': _existingAmountsByAccount[id] ?? '0',
+                },
+              )
+              .toList(),
+          'target_amount': targetAmount,
+          'start_date': apiDateFmt.format(_startDate),
+          'target_date': _targetDate != null
+              ? apiDateFmt.format(_targetDate!)
+              : null,
+          'transaction_currency_id': currencyId,
+          'transaction_currency_code': currencyCode,
+          'active': _active,
+          'notes': notes,
+          'object_group_title': groupTitle,
+        };
       } else {
         final double initVal = NumberInput.evaluateAndUpdate(
           _initialAmountController,
           decimals: decimals,
         );
-        final List<String> selectedIds = _selectedAccountIds.toList();
-        final List<PiggyBankAccountStore> accounts = <PiggyBankAccountStore>[];
+        final List<Map<String, dynamic>> accounts = <Map<String, dynamic>>[];
         for (int i = 0; i < selectedIds.length; i++) {
-          accounts.add(
-            PiggyBankAccountStore(
-              id: selectedIds[i],
-              currentAmount: (i == 0 && initVal > 0)
-                  ? initVal.toStringAsFixed(decimals)
-                  : '0',
-            ),
-          );
+          accounts.add(<String, dynamic>{
+            'account_id': selectedIds[i],
+            'current_amount': (i == 0 && initVal > 0)
+                ? initVal.toStringAsFixed(decimals)
+                : '0',
+          });
         }
 
-        resp = await api.v1PiggyBanksPost(
-          body: PiggyBankStore(
-            name: name,
-            accounts: accounts,
-            targetAmount: targetAmount,
-            startDate: DateTime(
-              _startDate.year,
-              _startDate.month,
-              _startDate.day,
-            ),
-            targetDate: _targetDate != null
-                ? DateTime(
-                    _targetDate!.year,
-                    _targetDate!.month,
-                    _targetDate!.day,
-                  )
-                : null,
-            active: _active,
-            notes: notes.isNotEmpty ? notes : null,
-            objectGroupTitle: groupTitle.isNotEmpty ? groupTitle : null,
-          ),
+        uri = user.host.replace(
+          pathSegments: <String>[
+            ...user.host.pathSegments,
+            'v1',
+            'piggy-banks',
+          ],
         );
+        payload = <String, dynamic>{
+          'name': name,
+          'accounts': accounts,
+          'target_amount': targetAmount,
+          'start_date': apiDateFmt.format(_startDate),
+          if (_targetDate != null)
+            'target_date': apiDateFmt.format(_targetDate!),
+          'transaction_currency_id': currencyId,
+          'transaction_currency_code': currencyCode,
+          'active': _active,
+          if (notes.isNotEmpty) 'notes': notes,
+          if (groupTitle.isNotEmpty) 'object_group_title': groupTitle,
+        };
       }
 
-      if (!resp.isSuccessful || resp.body == null) {
-        String errorMsg;
-        try {
-          final ValidationErrorResponse valError =
-              ValidationErrorResponse.fromJson(
-                json.decode(resp.error.toString()) as Map<String, dynamic>,
+      final http.Client client = httpClient;
+      final http.Response resp;
+      try {
+        resp = _isEditing
+            ? await client.put(
+                uri,
+                headers: user.headers(),
+                body: json.encode(payload),
+              )
+            : await client.post(
+                uri,
+                headers: user.headers(),
+                body: json.encode(payload),
               );
-          errorMsg =
-              valError.message ??
-              (mounted ? S.of(context).errorUnknown : 'Error');
-        } catch (_) {
-          errorMsg = mounted ? S.of(context).errorUnknown : 'Error';
-        }
+      } finally {
+        client.close();
+      }
+
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        final String errorMsg = _formatValidationError(
+          resp.body,
+          mounted ? S.of(context).errorUnknown : 'Error',
+        );
         if (mounted) {
           setState(() => _saving = false);
           await showDialog<void>(
@@ -307,8 +377,11 @@ class _PiggyAddEditDialogState extends State<PiggyAddEditDialog> {
         return;
       }
 
+      final PiggyBankSingle parsed = PiggyBankSingle.fromJson(
+        json.decode(resp.body) as Map<String, dynamic>,
+      );
       if (mounted) {
-        Navigator.of(context).pop(resp.body!.data);
+        Navigator.of(context).pop(parsed.data);
       }
     } catch (e, stackTrace) {
       log.severe('Error saving piggy bank', e, stackTrace);
