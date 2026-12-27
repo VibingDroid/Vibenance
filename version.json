@@ -1,6 +1,6 @@
 {
-  "version": "1.0.11 (build 16)",
-  "versionCode": 163,
-  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.11/vibenance-arm64-v8a.apk",
-  "changelog": "### Changed\n- **Pantalla de configuración reorganizada:** nuevo diseño con tarjetas agrupadas en cinco secciones claras (*Apariencia y visualización*, *Privacidad y seguridad*, *Servidor y servicios*, *Notificaciones* y *Aplicación*), iconos con insignias semánticas, indicadores de estado y tarjeta de versión *by VibingDroid*.\n- **Clasificador IA en pantalla dedicada:** la configuración de URL, API Key (con botón mostrar/ocultar), prueba de conexión con aviso visual y notificaciones de revisión pasa a una subpantalla propia para despejar los ajustes principales.\n- **Accesos y controles mejorados:** nuevo interruptor de *Ocultar importes* en *Privacidad y seguridad*, acceso directo a *Importación bancaria*, entrada explícita para *Registros de depuración* y etiquetas legibles de idioma.\n- **Notificaciones push:** subpantalla adaptada al mismo estilo de tarjetas agrupadas por *Tipos de aviso* y *Estado y diagnóstico*."
+  "version": "1.0.12 (build 17)",
+  "versionCode": 173,
+  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.12/vibenance-arm64-v8a.apk",
+  "changelog": "### Changed\n- **Sistema de diseño VibingDroid × Material 3 Tonal:** paleta HCT unificada (seed `#4374F8`) en modo oscuro (`#111318` → `#33353A`) y claro (`#F9F9FF` → `#E2E2E9`), tarjetas tonales redondeadas (`20px`) sin bordes duros, barra de navegación inferior con píldora `secondaryContainer`, FAB squircle (`16px`), botones pill (`StadiumBorder`), botones segmentados conectados, bottom sheets y diálogos con radios `28px` y snackbars flotantes.\n- **Transiciones predictivas en ambos temas:** `PredictiveBackPageTransitionsBuilder` activo tanto en modo claro como en modo oscuro."
 }
