@@ -1,0 +1,1 @@
+Gestión completa de Huchas (Piggy Banks): crear, editar y eliminar metas de ahorro multi-cuenta con grupos y notas, historial de eventos bajo la gráfica, filtro de inactivas, caché offline, tarjeta resumen en Inicio y saldo disponible (Disp.) en Cuentas de activo. Corregida la barra de acciones y el botón de creación en Huchas.
