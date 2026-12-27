@@ -1,6 +1,6 @@
 {
-  "version": "1.0.12 (build 17)",
-  "versionCode": 173,
-  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.12/vibenance-arm64-v8a.apk",
-  "changelog": "### Changed\n- **Sistema de diseño VibingDroid × Material 3 Tonal:** paleta HCT unificada (seed `#4374F8`) en modo oscuro (`#111318` → `#33353A`) y claro (`#F9F9FF` → `#E2E2E9`), tarjetas tonales redondeadas (`20px`) sin bordes duros, barra de navegación inferior con píldora `secondaryContainer`, FAB squircle (`16px`), botones pill (`StadiumBorder`), botones segmentados conectados, bottom sheets y diálogos con radios `28px` y snackbars flotantes.\n- **Transiciones predictivas en ambos temas:** `PredictiveBackPageTransitionsBuilder` activo tanto en modo claro como en modo oscuro."
+  "version": "1.0.13 (build 18)",
+  "versionCode": 183,
+  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.13/vibenance-arm64-v8a.apk",
+  "changelog": "### Added\n- **Gestión completa de Huchas (Piggy Banks):** nuevo diálogo Material 3 Tonal (`PiggyAddEditDialog`) para crear y editar huchas con nombre, importe objetivo, saldo inicial, selección múltiple de cuentas de activo, fechas de inicio y objetivo, grupos con chips rápidos, notas y estado activa/inactiva.\n- **Historial y acciones rápidas en Huchas:** lista de eventos recientes (aportes/retiros e indicador de vínculo a movimientos) bajo la gráfica, menú contextual (*Añadir/retirar*, *Editar*, *Eliminar* con confirmación), filtro para mostrar huchas inactivas, paginación completa y caché offline.\n- **Resumen en Inicio y saldo disponible en Cuentas:** nueva tarjeta compacta *Huchas de ahorro* en Inicio con las 3 principales huchas activas y barra de progreso; en Cuentas de activo se muestra el saldo `Disp.` descontando lo reservado en huchas activas.\n\n### Fixed\n- **Integración de Huchas en el menú lateral:** corregido el registro de acciones (`PageActions` → `NavPageElements`), botón de *Importes disponibles* y FAB de creación."
 }
