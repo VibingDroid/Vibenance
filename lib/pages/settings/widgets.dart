@@ -36,7 +36,7 @@ class SettingsSection extends StatelessWidget {
             thickness: 1,
             indent: 66,
             endIndent: 16,
-            color: scheme.outline.withValues(alpha: 0.55),
+            color: scheme.outlineVariant.withValues(alpha: 0.48),
           ),
         );
       }
@@ -68,11 +68,10 @@ class SettingsSection extends StatelessWidget {
             ),
           ),
           Material(
-            color: scheme.surface,
+            color: scheme.surfaceContainer,
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(FtTheme.radius),
-              side: BorderSide(color: scheme.outline),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: separated),
           ),

@@ -1,0 +1,1 @@
+Nuevo sistema visual VibingDroid × Material 3 Tonal unificado en modo oscuro y claro: superficies tonales HCT, tarjetas redondeadas sin bordes duros, barra de navegación M3 con píldora tonal, FAB squircle, botones pill, hojas inferiores de 28px y transiciones predictivas en ambos temas.

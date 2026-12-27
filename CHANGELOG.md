@@ -2,6 +2,12 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.12] - 2026-12-27
+
+### Changed
+- **Sistema de diseño VibingDroid × Material 3 Tonal:** paleta HCT unificada (seed `#4374F8`) en modo oscuro (`#111318` → `#33353A`) y claro (`#F9F9FF` → `#E2E2E9`), tarjetas tonales redondeadas (`20px`) sin bordes duros, barra de navegación inferior con píldora `secondaryContainer`, FAB squircle (`16px`), botones pill (`StadiumBorder`), botones segmentados conectados, bottom sheets y diálogos con radios `28px` y snackbars flotantes.
+- **Transiciones predictivas en ambos temas:** `PredictiveBackPageTransitionsBuilder` activo tanto en modo claro como en modo oscuro.
+
 ## [1.0.11] - 2026-12-26
 
 ### Changed

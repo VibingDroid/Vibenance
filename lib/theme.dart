@@ -24,24 +24,28 @@ abstract final class FtColors {
   // Alias retrocompatibles para el azul de marca
   static const Color blue = primary;
   static const Color blueLight = Color(
-    0xFF6AA6FF,
-  ); // Azul luminoso para modo oscuro / énfasis
+    0xFFADC6FF,
+  ); // M3 Tonal primary (tone 80) para modo oscuro
 
-  // Neutros (modo claro)
-  static const Color bg = Color(0xFFF8FAFC);
-  static const Color surface = Color(0xFFFFFFFF);
-  static const Color sectionHeader = Color(0xFFF1F5F9);
-  static const Color border = Color(0xFFE2E8F0);
-  static const Color textPrimary = Color(0xFF0F172A);
-  static const Color textMuted = Color(0xFF64748B);
+  // Neutros Material 3 Tonal (seed #4374F8 — modo claro)
+  static const Color bg = Color(0xFFF9F9FF);
+  static const Color surface = Color(0xFFEDEDF4);
+  static const Color surfaceLow = Color(0xFFF3F3FA);
+  static const Color sectionHeader = Color(0xFFE7E8EE);
+  static const Color surfaceHighest = Color(0xFFE2E2E9);
+  static const Color border = Color(0xFFC4C6D0);
+  static const Color textPrimary = Color(0xFF191C20);
+  static const Color textMuted = Color(0xFF44474F);
 
-  // Neutros (modo oscuro)
-  static const Color bgDark = Color(0xFF090D16);
-  static const Color surfaceDark = Color(0xFF151D2A);
-  static const Color sectionHeaderDark = Color(0xFF1E293B);
-  static const Color borderDark = Color(0xFF243044);
-  static const Color textPrimaryDark = Color(0xFFF8FAFC);
-  static const Color textMutedDark = Color(0xFF94A3B8);
+  // Neutros Material 3 Tonal (seed #4374F8 — modo oscuro)
+  static const Color bgDark = Color(0xFF111318);
+  static const Color surfaceLowDark = Color(0xFF191C20);
+  static const Color surfaceDark = Color(0xFF1D2024);
+  static const Color sectionHeaderDark = Color(0xFF282A2F);
+  static const Color surfaceHighestDark = Color(0xFF33353A);
+  static const Color borderDark = Color(0xFF44474F);
+  static const Color textPrimaryDark = Color(0xFFE2E2E9);
+  static const Color textMutedDark = Color(0xFFC4C6D0);
 
   // Semánticos para finanzas
   static const Color income = Color(
@@ -844,7 +848,7 @@ abstract final class CategoryIcon {
 }
 
 abstract final class FtTheme {
-  static const double radius = 16;
+  static const double radius = 20;
   static const double radiusSmall = 12;
 
   static final ColorScheme lightScheme =
@@ -852,21 +856,23 @@ abstract final class FtTheme {
         seedColor: FtColors.primary,
         brightness: Brightness.light,
       ).copyWith(
-        primary: FtColors.primary,
+        primary: const Color(0xFF2B5BD7),
         onPrimary: Colors.white,
-        primaryContainer: FtColors.primary.withValues(alpha: 0.12),
-        onPrimaryContainer: FtColors.primary,
-        secondary: FtColors.transfer,
+        primaryContainer: const Color(0xFFD8E2FF),
+        onPrimaryContainer: const Color(0xFF001A41),
+        secondary: const Color(0xFF565E71),
         onSecondary: Colors.white,
+        secondaryContainer: const Color(0xFFDBE2F9),
+        onSecondaryContainer: const Color(0xFF141B2C),
         surface: FtColors.surface,
         onSurface: FtColors.textPrimary,
         onSurfaceVariant: FtColors.textMuted,
         surfaceContainerLowest: Colors.white,
-        surfaceContainerLow: FtColors.surface,
-        surfaceContainer: FtColors.bg,
+        surfaceContainerLow: FtColors.surfaceLow,
+        surfaceContainer: FtColors.surface,
         surfaceContainerHigh: FtColors.sectionHeader,
-        surfaceContainerHighest: FtColors.sectionHeader,
-        outline: FtColors.border,
+        surfaceContainerHighest: FtColors.surfaceHighest,
+        outline: const Color(0xFF74777F),
         outlineVariant: FtColors.border,
         error: FtColors.expense,
         onError: Colors.white,
@@ -877,24 +883,26 @@ abstract final class FtTheme {
         seedColor: FtColors.primary,
         brightness: Brightness.dark,
       ).copyWith(
-        primary: FtColors.primary,
-        onPrimary: FtColors.textPrimaryDark,
-        primaryContainer: FtColors.primary.withValues(alpha: 0.18),
-        onPrimaryContainer: FtColors.textPrimaryDark,
-        secondary: FtColors.transferDark,
-        onSecondary: FtColors.textPrimaryDark,
+        primary: FtColors.blueLight,
+        onPrimary: const Color(0xFF002E69),
+        primaryContainer: const Color(0xFF1D448F),
+        onPrimaryContainer: const Color(0xFFD8E2FF),
+        secondary: const Color(0xFFBFC6DC),
+        onSecondary: const Color(0xFF283041),
+        secondaryContainer: const Color(0xFF3D4758),
+        onSecondaryContainer: const Color(0xFFDBE2F9),
         surface: FtColors.surfaceDark,
         onSurface: FtColors.textPrimaryDark,
         onSurfaceVariant: FtColors.textMutedDark,
-        surfaceContainerLowest: FtColors.bgDark,
-        surfaceContainerLow: FtColors.surfaceDark,
+        surfaceContainerLowest: const Color(0xFF0C0E13),
+        surfaceContainerLow: FtColors.surfaceLowDark,
         surfaceContainer: FtColors.surfaceDark,
         surfaceContainerHigh: FtColors.sectionHeaderDark,
-        surfaceContainerHighest: FtColors.sectionHeaderDark,
-        outline: FtColors.borderDark,
+        surfaceContainerHighest: FtColors.surfaceHighestDark,
+        outline: const Color(0xFF8E9099),
         outlineVariant: FtColors.borderDark,
         error: FtColors.expenseDark,
-        onError: FtColors.textPrimaryDark,
+        onError: const Color(0xFF5C0A1E),
       );
 
   static ThemeData light() => _base(lightScheme, FtColors.bg);
@@ -912,7 +920,7 @@ abstract final class FtTheme {
       ).apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface),
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: <TargetPlatform, PageTransitionsBuilder>{
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
           TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
           TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
@@ -924,7 +932,7 @@ abstract final class FtTheme {
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        scrolledUnderElevation: 0.5,
+        scrolledUnderElevation: 0,
         centerTitle: false,
         shape: const RoundedRectangleBorder(),
         titleTextStyle: TextStyle(
@@ -935,24 +943,28 @@ abstract final class FtTheme {
         ),
       ),
       cardTheme: CardThemeData(
-        color: scheme.surface,
+        color: scheme.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
-          side: BorderSide(color: scheme.outline),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: scheme.surface,
-        elevation: 3,
-        height: 68,
-        indicatorColor: scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14),
+        backgroundColor: scheme.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        height: 72,
+        indicatorColor: scheme.secondaryContainer,
+        indicatorShape: const StadiumBorder(),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith((Set<WidgetState> states) {
           final bool selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            color: selected
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((
@@ -962,28 +974,82 @@ abstract final class FtTheme {
           return TextStyle(
             fontSize: 11,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
           );
         }),
       ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: scheme.primaryContainer,
+        foregroundColor: scheme.onPrimaryContainer,
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        dragHandleColor: scheme.outline.withValues(alpha: 0.45),
+        dragHandleSize: const Size(34, 4),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: scheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
       dividerTheme: DividerThemeData(
-        color: scheme.outline,
+        color: scheme.outlineVariant.withValues(alpha: 0.55),
         thickness: 1,
         space: 1,
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radiusSmall),
-          ),
+          shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: const StadiumBorder(),
+          side: BorderSide(color: scheme.outlineVariant),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((
+            Set<WidgetState> states,
+          ) {
+            return states.contains(WidgetState.selected)
+                ? scheme.secondaryContainer
+                : Colors.transparent;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((
+            Set<WidgetState> states,
+          ) {
+            return states.contains(WidgetState.selected)
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant;
+          }),
+          side: WidgetStatePropertyAll<BorderSide>(
+            BorderSide(color: scheme.outlineVariant),
+          ),
+          shape: const WidgetStatePropertyAll<OutlinedBorder>(StadiumBorder()),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: isDark
             ? FtColors.sectionHeaderDark
             : FtColors.sectionHeader,
+        selectedColor: scheme.secondaryContainer,
+        checkmarkColor: scheme.onSecondaryContainer,
         side: BorderSide.none,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),

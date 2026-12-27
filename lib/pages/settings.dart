@@ -680,11 +680,10 @@ class _VibenanceAboutCard extends StatelessWidget {
             : S.of(context).settingsVersionChecking;
 
         return Material(
-          color: scheme.surface,
+          color: scheme.surfaceContainer,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(FtTheme.radius),
-            side: BorderSide(color: scheme.outline),
           ),
           child: InkWell(
             onTap: info == null

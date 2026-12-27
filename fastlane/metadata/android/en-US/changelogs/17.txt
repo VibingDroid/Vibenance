@@ -1,0 +1,1 @@
+New unified VibingDroid × Material 3 Tonal design system across dark and light modes: HCT tonal surfaces, borderless rounded cards, M3 tonal pill navigation bar, squircle FAB, stadium pill buttons, 28px bottom sheets & dialogs, and predictive back transitions in both themes.

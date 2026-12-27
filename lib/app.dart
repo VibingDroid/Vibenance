@@ -303,14 +303,7 @@ class _WaterflyAppState extends State<WaterflyApp> {
 
             return MaterialApp(
               title: 'Vibenance',
-              theme: FtTheme.light().copyWith(
-                pageTransitionsTheme: const PageTransitionsTheme(
-                  builders: <TargetPlatform, PageTransitionsBuilder>{
-                    TargetPlatform.android:
-                        PredictiveBackPageTransitionsBuilder(),
-                  },
-                ),
-              ),
+              theme: FtTheme.light(),
               darkTheme: FtTheme.dark(),
               themeMode: settings.theme,
               localizationsDelegates: S.localizationsDelegates,
