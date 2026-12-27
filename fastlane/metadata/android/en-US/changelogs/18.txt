@@ -1,0 +1,1 @@
+Full Piggy Banks management: create, edit and delete multi-account savings goals with groups and notes, event history under the chart, inactive toggle, offline cache, compact Home summary card, and available balance (Disp.) on asset accounts. Fixed app bar actions and create FAB on the Piggy Banks screen.

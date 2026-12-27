@@ -12,6 +12,7 @@ import 'package:vibenance/offline_cache.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/transactions.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
+import 'package:vibenance/pages/piggybanks.dart';
 import 'package:vibenance/pages/recap.dart';
 import 'package:vibenance/services/financial_recap_service.dart';
 import 'package:vibenance/settings.dart';
@@ -79,17 +80,55 @@ class _Account {
   }
 }
 
+class _PiggySummaryItem {
+  const _PiggySummaryItem({
+    required this.id,
+    required this.name,
+    required this.currentAmount,
+    required this.targetAmount,
+    required this.percentage,
+  });
+  final String id;
+  final String name;
+  final double currentAmount;
+  final double targetAmount;
+  final double percentage;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'currentAmount': currentAmount,
+    'targetAmount': targetAmount,
+    'percentage': percentage,
+  };
+
+  factory _PiggySummaryItem.fromJson(Map<String, dynamic> json) =>
+      _PiggySummaryItem(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        currentAmount: (json['currentAmount'] as num?)?.toDouble() ?? 0.0,
+        targetAmount: (json['targetAmount'] as num?)?.toDouble() ?? 0.0,
+        percentage: (json['percentage'] as num?)?.toDouble() ?? 0.0,
+      );
+}
+
 class _SummaryData {
   const _SummaryData({
     required this.accounts,
     required this.income,
     required this.expense,
     this.history = const <double>[],
+    this.piggyBanks = const <_PiggySummaryItem>[],
+    this.piggySavedTotal = 0.0,
+    this.piggyTargetTotal = 0.0,
   });
   final List<_Account> accounts;
   final double income;
   final double expense;
   final List<double> history;
+  final List<_PiggySummaryItem> piggyBanks;
+  final double piggySavedTotal;
+  final double piggyTargetTotal;
 
   double get total => accounts
       .where((_Account c) => c.active && c.includeNetWorth && !c.isLiability)
@@ -100,6 +139,9 @@ class _SummaryData {
     'income': income,
     'expense': expense,
     'history': history,
+    'piggyBanks': piggyBanks.map((_PiggySummaryItem p) => p.toJson()).toList(),
+    'piggySavedTotal': piggySavedTotal,
+    'piggyTargetTotal': piggyTargetTotal,
   };
 
   factory _SummaryData.fromJson(Map<String, dynamic> json) => _SummaryData(
@@ -115,6 +157,14 @@ class _SummaryData {
             ?.map((dynamic e) => (e as num).toDouble())
             .toList() ??
         const <double>[],
+    piggyBanks:
+        (json['piggyBanks'] as List<dynamic>?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(_PiggySummaryItem.fromJson)
+            .toList() ??
+        const <_PiggySummaryItem>[],
+    piggySavedTotal: (json['piggySavedTotal'] as num?)?.toDouble() ?? 0.0,
+    piggyTargetTotal: (json['piggyTargetTotal'] as num?)?.toDouble() ?? 0.0,
   );
 }
 
@@ -358,11 +408,52 @@ class _HomeSummaryState extends State<HomeSummary>
         return s;
       }
 
+      final List<_PiggySummaryItem> piggyItems = <_PiggySummaryItem>[];
+      double piggySavedTotal = 0.0;
+      double piggyTargetTotal = 0.0;
+      try {
+        final Response<PiggyBankArray> respPiggies = await api.v1PiggyBanksGet(
+          page: 1,
+          limit: 100,
+        );
+        final List<PiggyBankRead> activePiggies =
+            (respPiggies.body?.data ?? <PiggyBankRead>[])
+                .where((PiggyBankRead p) => p.attributes.active ?? false)
+                .toList();
+        for (final PiggyBankRead p in activePiggies) {
+          final double cur =
+              double.tryParse(p.attributes.currentAmount ?? '0') ?? 0.0;
+          final double tgt =
+              double.tryParse(p.attributes.targetAmount ?? '0') ?? 0.0;
+          final double pct =
+              p.attributes.percentage?.toDouble() ??
+              (tgt > 0 ? (cur / tgt * 100).clamp(0.0, 100.0) : 0.0);
+          piggySavedTotal += cur;
+          piggyTargetTotal += tgt;
+          piggyItems.add(
+            _PiggySummaryItem(
+              id: p.id,
+              name: p.attributes.name,
+              currentAmount: cur,
+              targetAmount: tgt,
+              percentage: pct,
+            ),
+          );
+        }
+        piggyItems.sort(
+          (_PiggySummaryItem a, _PiggySummaryItem b) =>
+              b.currentAmount.compareTo(a.currentAmount),
+        );
+      } catch (_) {}
+
       final _SummaryData result = _SummaryData(
         accounts: accounts,
         income: sum(incomeR.body),
         expense: sum(expenseR.body),
         history: history,
+        piggyBanks: piggyItems.take(3).toList(),
+        piggySavedTotal: piggySavedTotal,
+        piggyTargetTotal: piggyTargetTotal,
       );
 
       unawaited(
@@ -520,6 +611,143 @@ class _HomeSummaryState extends State<HomeSummary>
                   ],
                 ),
               ),
+              if (data.piggyBanks.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        'Huchas de ahorro',
+                        style: Theme.of(context).textTheme.titleMedium!
+                            .copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (BuildContext context) => Scaffold(
+                                appBar: AppBar(title: const Text('Huchas')),
+                                body: const PiggyBanksPage(),
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text('Ver todas'),
+                      ),
+                    ],
+                  ),
+                ),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: <Widget>[
+                            Text(
+                              'Reservado',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                            Text(
+                              currency.fmt(
+                                data.piggySavedTotal,
+                                context: context,
+                              ),
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: FtColors.incomeOf(context),
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        for (
+                          int i = 0;
+                          i < data.piggyBanks.length;
+                          i++
+                        ) ...<Widget>[
+                          if (i > 0) const SizedBox(height: 10),
+                          Builder(
+                            builder: (BuildContext context) {
+                              final _PiggySummaryItem p = data.piggyBanks[i];
+                              final double ratio = p.targetAmount > 0
+                                  ? (p.percentage / 100).clamp(0.0, 1.0)
+                                  : 0.0;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Text(
+                                          p.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        p.targetAmount > 0
+                                            ? '${currency.fmt(p.currentAmount, context: context)} / ${currency.fmt(p.targetAmount, context: context)}'
+                                            : currency.fmt(
+                                                p.currentAmount,
+                                                context: context,
+                                              ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              fontFeatures: const <FontFeature>[
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (p.targetAmount > 0) ...<Widget>[
+                                    const SizedBox(height: 4),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: ratio,
+                                        minHeight: 5,
+                                        backgroundColor: Theme.of(
+                                          context,
+                                        ).colorScheme.surfaceContainerHighest,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );

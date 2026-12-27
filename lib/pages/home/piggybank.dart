@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chopper/chopper.dart' show Response;
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
-import 'package:infinite_scroll_pagination/infinite_scroll_pagination.dart';
+import 'package:intl/intl.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 import 'package:vibenance/animations.dart';
@@ -11,10 +12,12 @@ import 'package:vibenance/auth.dart';
 import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
-import 'package:vibenance/pages/home.dart';
+import 'package:vibenance/offline_cache.dart';
+import 'package:vibenance/pages/home/piggybank/addedit.dart';
 import 'package:vibenance/pages/home/piggybank/chart.dart';
+import 'package:vibenance/pages/navigation.dart';
+import 'package:vibenance/theme.dart';
 import 'package:vibenance/widgets/input_number.dart';
-import 'package:vibenance/widgets/listview_pagedchildbuilder.dart';
 import 'package:vibenance/widgets/materialiconbutton.dart';
 
 class AccountStatusData {
@@ -44,48 +47,95 @@ class HomePiggybank extends StatefulWidget {
 
 class HomePiggybankState extends State<HomePiggybank>
     with AutomaticKeepAliveClientMixin {
-  final Logger log = Logger("Pages.Home.Piggybank");
+  final Logger log = Logger('Pages.Home.Piggybank');
 
   final int _numberOfItemsPerRequest = 100;
-  PagingState<int, PiggyBankRead> _pagingState =
-      PagingState<int, PiggyBankRead>();
-
+  List<PiggyBankRead> _piggies = <PiggyBankRead>[];
   List<AccountStatusData> _accountStatusData = <AccountStatusData>[];
+
+  bool _isLoading = true;
   bool _isRefreshing = false;
+  bool _showInactive = false;
+  String? _error;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    // Add top-right action to open Available Amounts bottom sheet
+    _restoreCacheSync();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<PageActions>().set(widget.key!, <Widget>[
+      _updateNavElements();
+      _fetchAll();
+    });
+  }
+
+  void _restoreCacheSync() {
+    final dynamic cached = OfflineCache.instance.getJsonSync(
+      'piggy_banks_data',
+    );
+    if (cached is List<dynamic>) {
+      try {
+        _piggies = cached
+            .whereType<Map<String, dynamic>>()
+            .map(PiggyBankRead.fromJson)
+            .toList();
+        if (_piggies.isNotEmpty) {
+          _isLoading = false;
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _updateNavElements() {
+    if (!mounted) return;
+    try {
+      final NavPageElements nav = context.read<NavPageElements>();
+      nav.appBarTitle = Text(S.of(context).homeTabLabelPiggybanks);
+      nav.appBarBottom = null;
+      nav.appBarActions = <Widget>[
+        IconButton(
+          icon: Icon(
+            _showInactive
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+          ),
+          tooltip: _showInactive ? 'Ocultar inactivas' : 'Mostrar inactivas',
+          onPressed: () {
+            setState(() => _showInactive = !_showInactive);
+            _updateNavElements();
+          },
+        ),
         IconButton(
           icon: const Icon(Icons.account_balance_wallet_outlined),
           tooltip: S.of(context).homePiggyAvailableAmounts,
           onPressed: showAvailableAmountsSheet,
         ),
-      ]);
-    });
-  }
-
-  Future<void> _handleRefresh() async {
-    if (_isRefreshing) return;
-    setState(() {
-      _isRefreshing = true;
-    });
-    try {
-      await _fetchPage(isRefresh: true);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isRefreshing = false;
-        });
-      }
+      ];
+      nav.fab = FloatingActionButton(
+        heroTag: 'piggy_add_fab',
+        tooltip: 'Nueva hucha',
+        onPressed: _openCreateDialog,
+        child: const Icon(Icons.add),
+      );
+    } catch (_) {
+      // Si se monta fuera de NavPage (ej. ruta independiente), ignorar.
     }
   }
 
-  Future<void> _fetchPage({bool isRefresh = false}) async {
-    if (!isRefresh && _pagingState.isLoading) return;
+  Future<void> _fetchAll({bool isRefresh = false}) async {
+    if (_isRefreshing) return;
+    if (mounted) {
+      setState(() {
+        if (isRefresh || _piggies.isNotEmpty) {
+          _isRefreshing = true;
+        } else {
+          _isLoading = true;
+        }
+        _error = null;
+      });
+    }
 
     try {
       final FireflyIii api = context.read<FireflyService>().api;
@@ -93,117 +143,107 @@ class HomePiggybankState extends State<HomePiggybank>
           .read<FireflyService>()
           .defaultCurrency;
 
-      if (!isRefresh) {
-        setState(() {
-          _pagingState = _pagingState.copyWith(isLoading: true, error: null);
-        });
-      }
+      final List<PiggyBankRead> allPiggies = <PiggyBankRead>[];
+      int page = 1;
+      int totalPages = 1;
+      do {
+        final Response<PiggyBankArray> resp = await api.v1PiggyBanksGet(
+          page: page,
+          limit: _numberOfItemsPerRequest,
+        );
+        apiThrowErrorIfEmpty(resp, mounted ? context : null);
+        allPiggies.addAll(resp.body!.data);
+        totalPages = resp.body!.meta.pagination?.totalPages ?? 1;
+        page++;
+      } while (page <= totalPages);
 
-      final int pageKey = isRefresh ? 1 : ((_pagingState.keys?.last ?? 0) + 1);
-      log.finest(
-        "Getting page $pageKey (isRefresh: $isRefresh, ${_pagingState.pages?.length} pages loaded)",
-      );
-
-      final Response<PiggyBankArray> respPiggies = await api.v1PiggyBanksGet(
-        page: pageKey,
-        limit: _numberOfItemsPerRequest,
-      );
-      apiThrowErrorIfEmpty(respPiggies, mounted ? context : null);
-
-      final List<PiggyBankRead> piggyList = respPiggies.body!.data;
-      piggyList.sortByCompare(
+      allPiggies.sortByCompare(
         (PiggyBankRead element) => element.attributes.objectGroupOrder,
         (int? a, int? b) => (a ?? 0).compareTo(b ?? 0),
       );
-      final bool isLastPage = piggyList.length < _numberOfItemsPerRequest;
+
+      unawaited(
+        OfflineCache.instance.saveJson(
+          'piggy_banks_data',
+          allPiggies.map((PiggyBankRead p) => p.toJson()).toList(),
+        ),
+      );
 
       if (mounted) {
         setState(() {
-          if (isRefresh) {
-            _pagingState = PagingState<int, PiggyBankRead>(
-              pages: <List<PiggyBankRead>>[piggyList],
-              keys: <int>[pageKey],
-              hasNextPage: !isLastPage,
-              isLoading: false,
-              error: null,
-            );
-          } else {
-            _pagingState = _pagingState.copyWith(
-              pages: <List<PiggyBankRead>>[...?_pagingState.pages, piggyList],
-              keys: <int>[...?_pagingState.keys, pageKey],
-              hasNextPage: !isLastPage,
-              isLoading: false,
-              error: null,
-            );
-          }
+          _piggies = allPiggies;
+          _isLoading = false;
         });
       }
 
-      // Account Status populating
-      // 1) Fetch ALL piggy banks across pages and aggregate totals per account
+      // Calcular importes reservados por cuenta de activo con TODAS las huchas activas.
       final Map<String, double> accountIdToPiggyTotal = <String, double>{};
-      for (final PiggyBankRead piggy in piggyList) {
+      final Map<String, double> accountIdToSavePerMonth = <String, double>{};
+      for (final PiggyBankRead piggy in allPiggies) {
         if (!(piggy.attributes.active ?? false)) continue;
-        if (piggy.attributes.accounts == null) continue;
-        for (final PiggyBankAccountRead acc in piggy.attributes.accounts!) {
-          if ((acc.accountId ?? '').isEmpty) continue;
-          final double amt = double.tryParse(acc.currentAmount ?? "") ?? 0;
+        final List<PiggyBankAccountRead>? accs = piggy.attributes.accounts;
+        if (accs == null || accs.isEmpty) continue;
+        final double monthly =
+            double.tryParse(piggy.attributes.savePerMonth ?? '') ?? 0;
+        for (final PiggyBankAccountRead acc in accs) {
+          final String accId = acc.accountId ?? '';
+          if (accId.isEmpty) continue;
+          final double amt = double.tryParse(acc.currentAmount ?? '') ?? 0;
           accountIdToPiggyTotal.update(
-            acc.accountId!,
+            accId,
             (double prev) => prev + amt,
             ifAbsent: () => amt,
           );
         }
+        if (monthly > 0) {
+          final String primaryAccId = accs.first.accountId ?? '';
+          if (primaryAccId.isNotEmpty) {
+            accountIdToSavePerMonth.update(
+              primaryAccId,
+              (double prev) => prev + monthly,
+              ifAbsent: () => monthly,
+            );
+          }
+        }
       }
+
       if (accountIdToPiggyTotal.isEmpty) {
         if (mounted) {
           setState(() {
             _accountStatusData = <AccountStatusData>[];
+            _isRefreshing = false;
           });
         }
         return;
       }
 
-      // 2) Build status data only for the accounts referenced by the piggy banks
       final List<AccountStatusData> statusData = <AccountStatusData>[];
       for (final MapEntry<String, double> entry
           in accountIdToPiggyTotal.entries) {
         final String accountId = entry.key;
-        final (
-          Response<AccountSingle> respAcc,
-          Response<PiggyBankArray> respPiggies,
-        ) = await (
-          api.v1AccountsIdGet(id: accountId),
-          api.v1AccountsIdPiggyBanksGet(id: accountId),
-        ).wait;
-        apiThrowErrorIfEmpty(respAcc, mounted ? context : null);
-        apiThrowErrorIfEmpty(respPiggies, mounted ? context : null);
+        final Response<AccountSingle> respAcc = await api.v1AccountsIdGet(
+          id: accountId,
+        );
+        if (!respAcc.isSuccessful || respAcc.body == null) continue;
 
         final AccountRead account = respAcc.body!.data;
-        final List<PiggyBankRead> piggies = respPiggies.body!.data;
-
         final double accountBalance =
-            double.tryParse(account.attributes.currentBalance ?? "") ?? 0;
+            double.tryParse(account.attributes.currentBalance ?? '') ?? 0;
         final double totalInPiggyBanks = entry.value;
         final double availableBalance = accountBalance - totalInPiggyBanks;
-        final double savePerMonth = piggies
-            .map(
-              (PiggyBankRead element) =>
-                  double.tryParse(element.attributes.savePerMonth ?? "") ?? 0,
-            )
-            .sum;
+        final double savePerMonth = accountIdToSavePerMonth[accountId] ?? 0;
 
         CurrencyRead currency = CurrencyRead(
-          id: account.attributes.currencyId ?? "0",
-          type: "currencies",
+          id: account.attributes.currencyId ?? '0',
+          type: 'currencies',
           attributes: CurrencyProperties(
-            code: account.attributes.currencyCode ?? "",
-            name: "",
-            symbol: account.attributes.currencySymbol ?? "",
+            code: account.attributes.currencyCode ?? '',
+            name: '',
+            symbol: account.attributes.currencySymbol ?? '',
             decimalPlaces: account.attributes.currencyDecimalPlaces,
           ),
         );
-        if (currency.id == "0") {
+        if (currency.id == '0') {
           currency = defaultCurrency;
         }
 
@@ -222,211 +262,203 @@ class HomePiggybankState extends State<HomePiggybank>
       if (mounted) {
         setState(() {
           _accountStatusData = statusData;
+          _isRefreshing = false;
         });
       }
     } catch (e, stackTrace) {
-      log.severe("_fetchPage()", e, stackTrace);
+      log.severe('_fetchAll()', e, stackTrace);
       if (mounted) {
         setState(() {
-          _pagingState = _pagingState.copyWith(
-            pages: _pagingState.pages ?? <List<PiggyBankRead>>[],
-            keys: _pagingState.keys ?? <int>[],
-            hasNextPage: false,
-            isLoading: false,
-            error: null,
-          );
+          _error = _piggies.isEmpty ? e.toString() : null;
+          _isLoading = false;
+          _isRefreshing = false;
         });
       }
     }
   }
 
-  @override
-  bool get wantKeepAlive => true;
+  Future<void> _openCreateDialog() async {
+    final PiggyBankRead? created = await showDialog<PiggyBankRead>(
+      context: context,
+      builder: (BuildContext context) => const PiggyAddEditDialog(),
+    );
+    if (created != null && mounted) {
+      await _fetchAll(isRefresh: true);
+    }
+  }
+
+  Future<void> _openEditDialog(PiggyBankRead piggy) async {
+    final PiggyBankRead? updated = await showDialog<PiggyBankRead>(
+      context: context,
+      builder: (BuildContext context) => PiggyAddEditDialog(piggy: piggy),
+    );
+    if (updated != null && mounted) {
+      await _fetchAll(isRefresh: true);
+    }
+  }
+
+  Future<void> _confirmAndDelete(PiggyBankRead piggy) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        icon: const Icon(Icons.delete_outline),
+        title: const Text('Eliminar hucha'),
+        content: Text(
+          '¿Seguro que quieres eliminar "${piggy.attributes.name}"? '
+          'Esta acción no afecta al saldo de tus cuentas reales.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final FireflyIii api = context.read<FireflyService>().api;
+      final Response<dynamic> resp = await api.v1PiggyBanksIdDelete(
+        id: piggy.id,
+      );
+      if (resp.isSuccessful) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Hucha "${piggy.attributes.name}" eliminada'),
+            ),
+          );
+          await _fetchAll(isRefresh: true);
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(S.of(context).errorUnknown)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error al eliminar: $e')));
+      }
+    }
+  }
+
+  Future<void> _openAdjustDialog(PiggyBankRead piggy) async {
+    final PiggyBankSingle? updated = await showDialog<PiggyBankSingle>(
+      context: context,
+      builder: (BuildContext context) => PiggyAdjustBalance(piggy: piggy),
+    );
+    if (updated != null && mounted) {
+      await _fetchAll(isRefresh: true);
+    }
+  }
+
+  Future<void> _openDetails(PiggyBankRead piggy) async {
+    final bool? changed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => PiggyDetails(piggy: piggy),
+    );
+    if ((changed ?? false) && mounted) {
+      await _fetchAll(isRefresh: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    log.finest(() => "build()");
+    if (_isLoading && _piggies.isEmpty) {
+      return const Center(child: CircularProgressIndicator.adaptive());
+    }
 
-    int lastGroupId = -1;
-
-    final Widget list = RefreshIndicator.adaptive(
-      onRefresh: _handleRefresh,
-      child: PagedListView<int, PiggyBankRead>(
-        state: _pagingState,
-        fetchNextPage: () => _fetchPage(),
-        builderDelegate: customPagedChildBuilderDelegate<PiggyBankRead>(
-          itemBuilder: (BuildContext context, PiggyBankRead piggy, int index) {
-            Widget? groupHeader;
-            final int groupId =
-                (int.tryParse(piggy.attributes.objectGroupId ?? "") ?? 0);
-            if (groupId != lastGroupId &&
-                groupId != 0 &&
-                (piggy.attributes.objectGroupTitle ?? "").isNotEmpty) {
-              lastGroupId = groupId;
-              groupHeader = Padding(
-                padding: const .only(top: 16, left: 16),
-                child: Text(
-                  piggy.attributes.objectGroupTitle ?? "(no title)",
-                  textAlign: .start,
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-              );
-            }
-            final double currentAmount =
-                double.tryParse(piggy.attributes.currentAmount ?? "") ?? 0;
-            final CurrencyRead currency = CurrencyRead(
-              id: piggy.attributes.currencyId ?? "0",
-              type: "currencies",
-              attributes: CurrencyProperties(
-                code: piggy.attributes.currencyCode ?? "",
-                name: "",
-                symbol: piggy.attributes.currencySymbol ?? "",
-                decimalPlaces: piggy.attributes.currencyDecimalPlaces,
+    if (_error != null && _piggies.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(
+                Icons.error_outline_rounded,
+                size: 52,
+                color: Theme.of(context).colorScheme.error,
               ),
-            );
-            final double targetAmount =
-                double.tryParse(piggy.attributes.targetAmount ?? "") ?? 0;
-            if (!(piggy.attributes.active ?? false)) {
-              return const SizedBox.shrink();
-            }
-            String subtitle = "";
-            if (piggy.attributes.accounts?.isNotEmpty ?? false) {
-              if (piggy.attributes.accounts!.length == 1 &&
-                  (piggy.attributes.accounts!.first.name?.isNotEmpty ??
-                      false)) {
-                subtitle = S
-                    .of(context)
-                    .homePiggyLinked(piggy.attributes.accounts!.first.name!);
-              } else if (piggy.attributes.accounts!.length > 1) {
-                subtitle = S
-                    .of(context)
-                    .homePiggyLinked(
-                      piggy.attributes.accounts!
-                          .map((PiggyBankAccountRead e) => e.name ?? "")
-                          .join(", "),
-                    );
-              }
-            }
-
-            return Column(
-              crossAxisAlignment: .start,
-              children: <Widget>[
-                groupHeader ?? const SizedBox.shrink(),
-                ListTile(
-                  title: Text(piggy.attributes.name),
-                  subtitle: Text(subtitle),
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: .only(
-                      topLeft: .circular(16),
-                      bottomLeft: .circular(16),
-                    ),
-                  ),
-                  isThreeLine: false,
-                  leading: CircleAvatar(
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minHeight: 40,
-                        maxHeight: 40,
-                        minWidth: 40,
-                        maxWidth: 40,
-                      ),
-                      decoration: BoxDecoration(
-                        shape: .circle,
-                        gradient: LinearGradient(
-                          begin: .bottomCenter,
-                          end: .topCenter,
-                          stops: <double>[
-                            0,
-                            (piggy.attributes.percentage ?? 0) / 100,
-                            (piggy.attributes.percentage ?? 0) / 100,
-                          ],
-                          colors: <Color>[
-                            Theme.of(context).colorScheme.primaryContainer,
-                            Theme.of(context).colorScheme.primaryContainer,
-                            Theme.of(
-                              context,
-                            ).colorScheme.surfaceContainerHighest,
-                          ],
-                        ),
-                      ),
-                      child: const Icon(Icons.savings_outlined),
-                    ),
-                  ),
-                  trailing: RichText(
-                    textAlign: .end,
-                    maxLines: 2,
-                    text: TextSpan(
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      children: <InlineSpan>[
-                        TextSpan(
-                          text: currency.fmt(currentAmount, context: context),
-                          style: Theme.of(context).textTheme.titleMedium!
-                              .copyWith(
-                                color: (currentAmount < 0)
-                                    ? Colors.red
-                                    : Colors.green,
-                                fontWeight: .bold,
-                                fontFeatures: const <FontFeature>[
-                                  .tabularFigures(),
-                                ],
-                              ),
-                        ),
-                        targetAmount != 0
-                            ? const TextSpan(text: "\n")
-                            : const TextSpan(),
-                        targetAmount != 0
-                            ? TextSpan(
-                                text: S
-                                    .of(context)
-                                    .numPercentOf(
-                                      (piggy.attributes.percentage ?? 0) / 100,
-                                      currency.fmt(
-                                        targetAmount,
-                                        context: context,
-                                      ),
-                                    ),
-                              )
-                            : const TextSpan(),
-                      ],
-                    ),
-                  ),
-                  onTap: () {
-                    showDialog<void>(
-                      context: context,
-                      builder: (BuildContext context) =>
-                          PiggyDetails(piggy: piggy),
-                    ).then((_) => setState(() {}));
-                  },
+              const SizedBox(height: 16),
+              Text(
+                'No se pudieron cargar las huchas',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.outline,
                 ),
-                piggy.attributes.percentage != null
-                    ? LinearProgressIndicator(
-                        value: piggy.attributes.percentage! / 100,
-                      )
-                    : const Divider(height: 0),
-              ],
-            );
-          },
-          noItemsFoundIndicatorBuilder: (BuildContext context) => Center(
-            child: Column(
-              crossAxisAlignment: .center,
-              mainAxisAlignment: .center,
-              children: <Widget>[
-                Text(
-                  S.of(context).homePiggyNoAccounts,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const Icon(Icons.savings_outlined, size: 200),
-                Text(
-                  S.of(context).homePiggyNoAccountsSubtitle,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 20),
+              FilledButton.tonalIcon(
+                onPressed: () => _fetchAll(),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Reintentar'),
+              ),
+            ],
           ),
         ),
-      ),
-    );
+      );
+    }
+
+    final List<PiggyBankRead> visible = _showInactive
+        ? _piggies
+        : _piggies
+              .where((PiggyBankRead p) => p.attributes.active ?? false)
+              .toList();
+
+    final CurrencyRead defaultCurrency = context
+        .read<FireflyService>()
+        .defaultCurrency;
+
+    // Totales globales sobre huchas activas
+    double totalSaved = 0;
+    double totalTarget = 0;
+    int activeCount = 0;
+    for (final PiggyBankRead p in _piggies) {
+      if (!(p.attributes.active ?? false)) continue;
+      activeCount++;
+      totalSaved += double.tryParse(p.attributes.currentAmount ?? '') ?? 0;
+      totalTarget += double.tryParse(p.attributes.targetAmount ?? '') ?? 0;
+    }
+
+    final Widget content = visible.isEmpty
+        ? _buildEmptyState(context)
+        : RefreshIndicator.adaptive(
+            onRefresh: () => _fetchAll(isRefresh: true),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+              children: <Widget>[
+                _buildSummaryCard(
+                  context,
+                  currency: defaultCurrency,
+                  totalSaved: totalSaved,
+                  totalTarget: totalTarget,
+                  activeCount: activeCount,
+                ),
+                const SizedBox(height: 16),
+                ..._buildGroupedList(context, visible),
+              ],
+            ),
+          );
 
     if (_isRefreshing) {
       return Column(
@@ -438,43 +470,507 @@ class HomePiggybankState extends State<HomePiggybank>
             ).colorScheme.surfaceContainerHighest,
             color: Theme.of(context).colorScheme.primary,
           ),
-          Expanded(child: list),
+          Expanded(child: content),
         ],
       );
     }
-    return list;
+
+    return content;
+  }
+
+  Widget _buildSummaryCard(
+    BuildContext context, {
+    required CurrencyRead currency,
+    required double totalSaved,
+    required double totalTarget,
+    required int activeCount,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final double ratio = totalTarget > 0
+        ? (totalSaved / totalTarget).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: FtColors.primaryOf(context).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.savings_outlined,
+                    color: FtColors.primaryOf(context),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Total en huchas',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      Text(
+                        currency.fmt(totalSaved, context: context),
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: FtColors.incomeOf(context),
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: showAvailableAmountsSheet,
+                  icon: const Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 16,
+                  ),
+                  label: const Text('Disponible'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
+              ],
+            ),
+            if (totalTarget > 0) ...<Widget>[
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 8,
+                  backgroundColor: cs.surfaceContainerHighest,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Text(
+                    '$activeCount ${activeCount == 1 ? 'hucha activa' : 'huchas activas'}',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  Text(
+                    '${(ratio * 100).toStringAsFixed(0)}% de ${currency.fmt(totalTarget, context: context)}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurfaceVariant,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildGroupedList(
+    BuildContext context,
+    List<PiggyBankRead> items,
+  ) {
+    final List<Widget> widgets = <Widget>[];
+    int lastGroupId = -1;
+
+    for (final PiggyBankRead piggy in items) {
+      final int groupId =
+          int.tryParse(piggy.attributes.objectGroupId ?? '') ?? 0;
+      if (groupId != lastGroupId &&
+          groupId != 0 &&
+          (piggy.attributes.objectGroupTitle ?? '').isNotEmpty) {
+        lastGroupId = groupId;
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+            child: Text(
+              piggy.attributes.objectGroupTitle!,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+        );
+      }
+      widgets.add(_buildPiggyCard(context, piggy));
+    }
+
+    return widgets;
+  }
+
+  Widget _buildPiggyCard(BuildContext context, PiggyBankRead piggy) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool isActive = piggy.attributes.active ?? false;
+    final double currentAmount =
+        double.tryParse(piggy.attributes.currentAmount ?? '') ?? 0;
+    final double targetAmount =
+        double.tryParse(piggy.attributes.targetAmount ?? '') ?? 0;
+    final double savePerMonth =
+        double.tryParse(piggy.attributes.savePerMonth ?? '') ?? 0;
+    final int? pct = piggy.attributes.percentage;
+    final double progress = pct != null
+        ? (pct / 100).clamp(0.0, 1.0)
+        : (targetAmount > 0
+              ? (currentAmount / targetAmount).clamp(0.0, 1.0)
+              : 0);
+
+    final CurrencyRead currency = CurrencyRead(
+      id: piggy.attributes.currencyId ?? '0',
+      type: 'currencies',
+      attributes: CurrencyProperties(
+        code: piggy.attributes.currencyCode ?? '',
+        name: '',
+        symbol: piggy.attributes.currencySymbol ?? '',
+        decimalPlaces: piggy.attributes.currencyDecimalPlaces,
+      ),
+    );
+
+    String subtitle = '';
+    if (piggy.attributes.accounts?.isNotEmpty ?? false) {
+      if (piggy.attributes.accounts!.length == 1 &&
+          (piggy.attributes.accounts!.first.name?.isNotEmpty ?? false)) {
+        subtitle = piggy.attributes.accounts!.first.name!;
+      } else if (piggy.attributes.accounts!.length > 1) {
+        subtitle = piggy.attributes.accounts!
+            .map((PiggyBankAccountRead e) => e.name ?? '')
+            .where((String s) => s.isNotEmpty)
+            .join(', ');
+      }
+    }
+
+    final bool isCompleted = targetAmount > 0 && currentAmount >= targetAmount;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        color: cs.surfaceContainerLow,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _openDetails(piggy),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Container(
+                      height: 44,
+                      width: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          stops: <double>[0, progress, progress],
+                          colors: <Color>[
+                            isCompleted
+                                ? FtColors.incomeOf(
+                                    context,
+                                  ).withValues(alpha: 0.25)
+                                : cs.primaryContainer,
+                            isCompleted
+                                ? FtColors.incomeOf(
+                                    context,
+                                  ).withValues(alpha: 0.25)
+                                : cs.primaryContainer,
+                            cs.surfaceContainerHighest,
+                          ],
+                        ),
+                      ),
+                      child: Icon(
+                        isCompleted
+                            ? Icons.check_circle_outline
+                            : Icons.savings_outlined,
+                        color: isCompleted
+                            ? FtColors.incomeOf(context)
+                            : cs.onPrimaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  piggy.attributes.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodyLarge
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: !isActive
+                                            ? Theme.of(context).disabledColor
+                                            : null,
+                                      ),
+                                ),
+                              ),
+                              if (!isActive) ...<Widget>[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: FtColors.warningOf(
+                                      context,
+                                    ).withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Inactiva',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: FtColors.warningOf(context),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: cs.onSurfaceVariant),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Text(
+                          currency.fmt(currentAmount, context: context),
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                color: currentAmount < 0
+                                    ? FtColors.coralOf(context)
+                                    : FtColors.incomeOf(context),
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                        if (targetAmount > 0)
+                          Text(
+                            'de ${currency.fmt(targetAmount, context: context)}',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                      ],
+                    ),
+                    PopupMenuButton<String>(
+                      icon: Icon(Icons.more_vert, size: 20, color: cs.outline),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      onSelected: (String action) {
+                        if (action == 'adjust') {
+                          _openAdjustDialog(piggy);
+                        } else if (action == 'edit') {
+                          _openEditDialog(piggy);
+                        } else if (action == 'delete') {
+                          _confirmAndDelete(piggy);
+                        }
+                      },
+                      itemBuilder: (BuildContext ctx) =>
+                          const <PopupMenuEntry<String>>[
+                            PopupMenuItem<String>(
+                              value: 'adjust',
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(Icons.price_change_outlined, size: 20),
+                                  SizedBox(width: 12),
+                                  Text('Añadir / retirar'),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem<String>(
+                              value: 'edit',
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(Icons.edit_outlined, size: 20),
+                                  SizedBox(width: 12),
+                                  Text('Editar'),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem<String>(
+                              value: 'delete',
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(Icons.delete_outline, size: 20),
+                                  SizedBox(width: 12),
+                                  Text('Eliminar'),
+                                ],
+                              ),
+                            ),
+                          ],
+                    ),
+                  ],
+                ),
+                if (targetAmount > 0) ...<Widget>[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 6,
+                      backgroundColor: cs.surfaceContainerHighest,
+                      color: isCompleted
+                          ? FtColors.incomeOf(context)
+                          : FtColors.primaryOf(context),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        '${(progress * 100).toStringAsFixed(0)}% completado',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (savePerMonth > 0 && !isCompleted)
+                        Text(
+                          S
+                              .of(context)
+                              .homePiggySavePerMonth(
+                                currency.fmt(savePerMonth, context: context),
+                              ),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(
+              Icons.savings_outlined,
+              size: 96,
+              color: cs.primary.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _showInactive
+                  ? S.of(context).homePiggyNoAccounts
+                  : 'No hay huchas activas',
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Crea una hucha para reservar parte de tu saldo hacia un objetivo de ahorro.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _openCreateDialog,
+              icon: const Icon(Icons.add),
+              label: const Text('Crear primera hucha'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void showAvailableAmountsSheet() {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      // showDragHandle: true,
+      showDragHandle: true,
       builder: (BuildContext context) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height / 3,
+            maxHeight: MediaQuery.of(context).size.height * 0.55,
           ),
           child: Column(
-            mainAxisSize: .min,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const SizedBox(height: 8),
               ListTile(
                 title: Text(
                   S.of(context).homePiggyAvailableAmounts,
                   style: Theme.of(
                     context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: .bold),
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text(
+                  'Saldo real descontando el dinero reservado en huchas activas',
                 ),
               ),
-              const Divider(indent: 8, endIndent: 8),
+              const Divider(indent: 16, endIndent: 16),
               if (_accountStatusData.isEmpty)
-                Flexible(
-                  child: Center(
-                    child: Text(
-                      S.of(context).homePiggyNoAccounts,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    S.of(context).homePiggyNoAccounts,
+                    style: Theme.of(context).textTheme.bodyMedium,
                   ),
                 )
               else
@@ -496,20 +992,22 @@ class HomePiggybankState extends State<HomePiggybank>
 
   Widget _accountStatusRow(BuildContext context, AccountStatusData statusData) {
     return Padding(
-      padding: const .symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
-        crossAxisAlignment: .start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Expanded(
             flex: 3,
             child: Column(
-              crossAxisAlignment: .start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
                   statusData.account.attributes.name,
                   maxLines: 1,
-                  overflow: .ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 Text(
                   S
@@ -529,20 +1027,22 @@ class HomePiggybankState extends State<HomePiggybank>
           Expanded(
             flex: 4,
             child: Column(
-              crossAxisAlignment: .end,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
                 Text(
                   statusData.currency.fmt(
                     statusData.availableBalance,
                     context: context,
                   ),
-                  textAlign: .end,
+                  textAlign: TextAlign.end,
                   style: Theme.of(context).textTheme.titleMedium!.copyWith(
-                    color: (statusData.availableBalance < 0)
-                        ? Colors.red
-                        : Colors.green,
-                    fontWeight: .bold,
-                    fontFeatures: const <FontFeature>[.tabularFigures()],
+                    color: statusData.availableBalance < 0
+                        ? FtColors.coralOf(context)
+                        : FtColors.incomeOf(context),
+                    fontWeight: FontWeight.bold,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
                   ),
                 ),
                 Text(
@@ -554,7 +1054,7 @@ class HomePiggybankState extends State<HomePiggybank>
                           context: context,
                         ),
                       ),
-                  textAlign: .end,
+                  textAlign: TextAlign.end,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 if (statusData.savePerMonth != 0)
@@ -567,8 +1067,8 @@ class HomePiggybankState extends State<HomePiggybank>
                             context: context,
                           ),
                         ),
-                    textAlign: .end,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                    textAlign: TextAlign.end,
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
               ],
             ),
@@ -589,14 +1089,21 @@ class PiggyDetails extends StatefulWidget {
 }
 
 class _PiggyDetailsState extends State<PiggyDetails> {
-  final Logger log = Logger("Pages.Home.Piggybank.Details");
+  final Logger log = Logger('Pages.Home.Piggybank.Details');
 
-  DateTime? selectedTime;
-  double? selectedValue;
+  late PiggyBankRead currentPiggy;
+  late Future<List<PiggyBankEventRead>> _eventsFuture;
+  bool _changed = false;
 
-  Future<List<PiggyBankEventRead>> _fetchChart() async {
+  @override
+  void initState() {
+    super.initState();
+    currentPiggy = widget.piggy;
+    _eventsFuture = _fetchEvents();
+  }
+
+  Future<List<PiggyBankEventRead>> _fetchEvents() async {
     final FireflyIii api = context.read<FireflyService>().api;
-
     final Response<PiggyBankEventArray> response = await api
         .v1PiggyBanksIdEventsGet(id: currentPiggy.id);
     apiThrowErrorIfEmpty(response, mounted ? context : null);
@@ -607,131 +1114,301 @@ class _PiggyDetailsState extends State<PiggyDetails> {
     );
   }
 
-  late PiggyBankRead currentPiggy;
+  Future<void> _edit() async {
+    final PiggyBankRead? updated = await showDialog<PiggyBankRead>(
+      context: context,
+      builder: (BuildContext ctx) => PiggyAddEditDialog(piggy: currentPiggy),
+    );
+    if (updated != null && mounted) {
+      setState(() {
+        currentPiggy = updated;
+        _changed = true;
+        _eventsFuture = _fetchEvents();
+      });
+    }
+  }
 
-  @override
-  void initState() {
-    super.initState();
+  Future<void> _delete() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        icon: const Icon(Icons.delete_outline),
+        title: const Text('Eliminar hucha'),
+        content: Text(
+          '¿Seguro que quieres eliminar "${currentPiggy.attributes.name}"?',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
 
-    currentPiggy = widget.piggy;
+    final FireflyIii api = context.read<FireflyService>().api;
+    final Response<dynamic> resp = await api.v1PiggyBanksIdDelete(
+      id: currentPiggy.id,
+    );
+    if (resp.isSuccessful && mounted) {
+      Navigator.of(context).pop(true);
+    } else if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(S.of(context).errorUnknown)));
+    }
+  }
+
+  Future<void> _adjust() async {
+    final PiggyBankSingle? newPiggy = await showDialog<PiggyBankSingle>(
+      context: context,
+      builder: (BuildContext ctx) => PiggyAdjustBalance(piggy: currentPiggy),
+    );
+    if (newPiggy == null || !mounted) return;
+    setState(() {
+      currentPiggy = newPiggy.data;
+      _changed = true;
+      _eventsFuture = _fetchEvents();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    log.finest(() => "build()");
+    final ColorScheme cs = Theme.of(context).colorScheme;
     final double currentAmount =
-        double.tryParse(currentPiggy.attributes.currentAmount ?? "") ?? 0;
+        double.tryParse(currentPiggy.attributes.currentAmount ?? '') ?? 0;
     final double targetAmount =
-        double.tryParse(currentPiggy.attributes.targetAmount ?? "") ?? 0;
+        double.tryParse(currentPiggy.attributes.targetAmount ?? '') ?? 0;
     final double leftAmount =
-        double.tryParse(currentPiggy.attributes.leftToSave ?? "") ?? 0;
+        double.tryParse(currentPiggy.attributes.leftToSave ?? '') ?? 0;
     final DateTime? startDate = currentPiggy.attributes.startDate?.toLocal();
     final DateTime? targetDate = currentPiggy.attributes.targetDate?.toLocal();
     final double savePerMonth =
-        double.tryParse(currentPiggy.attributes.savePerMonth ?? "") ?? 0;
+        double.tryParse(currentPiggy.attributes.savePerMonth ?? '') ?? 0;
+    final String notes = (currentPiggy.attributes.notes ?? '').trim();
     final CurrencyRead currency = CurrencyRead(
-      id: currentPiggy.attributes.currencyId ?? "0",
-      type: "currencies",
+      id: currentPiggy.attributes.currencyId ?? '0',
+      type: 'currencies',
       attributes: CurrencyProperties(
-        code: currentPiggy.attributes.currencyCode ?? "",
-        name: "",
-        symbol: currentPiggy.attributes.currencySymbol ?? "",
+        code: currentPiggy.attributes.currencyCode ?? '',
+        name: '',
+        symbol: currentPiggy.attributes.currencySymbol ?? '',
         decimalPlaces: currentPiggy.attributes.currencyDecimalPlaces,
       ),
     );
     final bool hasMultipleAccounts =
         (currentPiggy.attributes.accounts?.length ?? 1) > 1;
+    final DateFormat dateFmt = DateFormat.yMMMd(
+      Localizations.localeOf(context).toString(),
+    );
 
-    String infoText = "";
-
+    final StringBuffer infoText = StringBuffer();
     if (targetAmount != 0) {
-      infoText += S
-          .of(context)
-          .homePiggyTarget(currency.fmt(targetAmount, context: context));
-      infoText += "\n";
+      infoText.writeln(
+        S
+            .of(context)
+            .homePiggyTarget(currency.fmt(targetAmount, context: context)),
+      );
     }
     if (!hasMultipleAccounts) {
-      infoText += S
-          .of(context)
-          .homePiggySaved(currency.fmt(currentAmount, context: context));
-      infoText += "\n";
+      infoText.writeln(
+        S
+            .of(context)
+            .homePiggySaved(currency.fmt(currentAmount, context: context)),
+      );
     } else {
-      infoText += S.of(context).homePiggySavedMultiple;
-      infoText += "\n";
-      for (PiggyBankAccountRead e in currentPiggy.attributes.accounts!) {
-        infoText +=
-            "• ${e.name}: ${currency.fmt(double.tryParse(e.currentAmount ?? "") ?? 0, context: context)}\n";
+      infoText.writeln(S.of(context).homePiggySavedMultiple);
+      for (final PiggyBankAccountRead e in currentPiggy.attributes.accounts!) {
+        infoText.writeln(
+          '• ${e.name}: ${currency.fmt(double.tryParse(e.currentAmount ?? '') ?? 0, context: context)}',
+        );
       }
     }
-    if (leftAmount != 0) {
-      infoText += S
-          .of(context)
-          .homePiggyRemaining(currency.fmt(leftAmount, context: context));
-      infoText += "\n";
+    if (leftAmount > 0) {
+      infoText.writeln(
+        S
+            .of(context)
+            .homePiggyRemaining(currency.fmt(leftAmount, context: context)),
+      );
     }
     if (startDate != null) {
-      infoText += S.of(context).homePiggyDateStart(startDate);
-      infoText += "\n";
+      infoText.writeln(S.of(context).homePiggyDateStart(startDate));
     }
     if (targetDate != null) {
-      infoText += S.of(context).homePiggyDateTarget(targetDate);
-      infoText += "\n";
+      infoText.writeln(S.of(context).homePiggyDateTarget(targetDate));
     }
-    if (savePerMonth != 0) {
-      infoText += S
-          .of(context)
-          .homePiggySavePerMonth(currency.fmt(savePerMonth, context: context));
-      infoText += "\n";
+    if (savePerMonth > 0) {
+      infoText.writeln(
+        S
+            .of(context)
+            .homePiggySavePerMonth(
+              currency.fmt(savePerMonth, context: context),
+            ),
+      );
+    }
+    if (notes.isNotEmpty) {
+      infoText.writeln();
+      infoText.writeln('Notas: $notes');
     }
 
     return SimpleDialog(
-      title: Text(currentPiggy.attributes.name),
-      clipBehavior: .hardEdge,
+      title: Row(
+        children: <Widget>[
+          Expanded(child: Text(currentPiggy.attributes.name)),
+          IconButton(
+            tooltip: 'Editar',
+            icon: const Icon(Icons.edit_outlined, size: 20),
+            onPressed: _edit,
+          ),
+          IconButton(
+            tooltip: 'Eliminar',
+            icon: Icon(Icons.delete_outline, size: 20, color: cs.error),
+            onPressed: _delete,
+          ),
+        ],
+      ),
+      clipBehavior: Clip.hardEdge,
       children: <Widget>[
         currentPiggy.attributes.percentage != null
             ? LinearProgressIndicator(
-                value: currentPiggy.attributes.percentage! / 100,
+                value: (currentPiggy.attributes.percentage! / 100).clamp(
+                  0.0,
+                  1.0,
+                ),
               )
             : const Divider(height: 0),
         Padding(
-          padding: const .fromLTRB(24, 12, 24, 0),
-          child: Text(infoText.trim()),
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+          child: Text(infoText.toString().trim()),
         ),
         AnimatedHeight(
           child: FutureBuilder<List<PiggyBankEventRead>>(
-            future: _fetchChart(),
+            future: _eventsFuture,
             builder:
                 (
                   BuildContext context,
                   AsyncSnapshot<List<PiggyBankEventRead>> snapshot,
                 ) {
-                  if (snapshot.connectionState == .done && snapshot.hasData) {
-                    if (snapshot.data!.isEmpty) {
+                  if (snapshot.connectionState == ConnectionState.done &&
+                      snapshot.hasData) {
+                    final List<PiggyBankEventRead> events = snapshot.data!;
+                    if (events.isEmpty) {
                       return Padding(
-                        padding: const .fromLTRB(24, 12, 24, 0),
-                        child: Text(S.of(context).homeTransactionsEmpty),
+                        padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+                        child: Text(
+                          'Sin movimientos todavía en esta hucha.',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
                       );
                     }
 
-                    return Padding(
-                      padding: const .symmetric(horizontal: 24),
-                      child: SizedBox(
-                        height: 300,
-                        width: MediaQuery.of(context).size.width,
-                        child: PiggyChart(currentPiggy, snapshot.data!),
-                      ),
+                    final List<PiggyBankEventRead> reversed = events.reversed
+                        .take(15)
+                        .toList();
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: SizedBox(
+                            height: 220,
+                            width: MediaQuery.of(context).size.width,
+                            child: PiggyChart(currentPiggy, events),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Text(
+                            'Historial reciente',
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        ...reversed.map((PiggyBankEventRead ev) {
+                          final double amt =
+                              double.tryParse(ev.attributes.amount ?? '') ?? 0;
+                          final DateTime? dt =
+                              ev.attributes.createdAt?.toLocal() ??
+                              ev.attributes.updatedAt?.toLocal();
+                          final bool linkedTx =
+                              (ev.attributes.transactionGroupId ?? '')
+                                  .isNotEmpty;
+                          return ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                            ),
+                            leading: Icon(
+                              amt >= 0
+                                  ? Icons.arrow_upward_rounded
+                                  : Icons.arrow_downward_rounded,
+                              size: 18,
+                              color: amt >= 0
+                                  ? FtColors.incomeOf(context)
+                                  : FtColors.coralOf(context),
+                            ),
+                            title: Text(
+                              dt != null ? dateFmt.format(dt) : '—',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            subtitle: linkedTx
+                                ? Text(
+                                    'Vinculado a movimiento',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(color: cs.outline),
+                                  )
+                                : null,
+                            trailing: Text(
+                              '${amt >= 0 ? '+' : ''}${currency.fmt(amt, context: context)}',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: amt >= 0
+                                        ? FtColors.incomeOf(context)
+                                        : FtColors.coralOf(context),
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          );
+                        }),
+                      ],
                     );
                   } else if (snapshot.hasError) {
                     log.severe(
-                      "error fetching chart",
+                      'error fetching piggy events',
                       snapshot.error,
                       snapshot.stackTrace,
                     );
-                    Navigator.of(context).pop();
-                    return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+                      child: Text(
+                        'No se pudo cargar el historial.',
+                        style: TextStyle(color: cs.error, fontSize: 12),
+                      ),
+                    );
                   } else {
                     return const Padding(
-                      padding: .all(8),
+                      padding: EdgeInsets.all(16),
                       child: Center(
                         child: CircularProgressIndicator.adaptive(),
                       ),
@@ -740,32 +1417,20 @@ class _PiggyDetailsState extends State<PiggyDetails> {
                 },
           ),
         ),
+        const SizedBox(height: 8),
         OverflowBar(
-          alignment: .end,
+          alignment: MainAxisAlignment.end,
           spacing: 12,
           overflowSpacing: 12,
           children: <Widget>[
             TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-
+              onPressed: () => Navigator.of(context).pop(_changed),
               child: Text(MaterialLocalizations.of(context).closeButtonLabel),
             ),
-            FilledButton(
-              onPressed: () async {
-                final PiggyBankSingle? newPiggy =
-                    await showDialog<PiggyBankSingle>(
-                      context: context,
-                      builder: (BuildContext context) =>
-                          PiggyAdjustBalance(piggy: currentPiggy),
-                    );
-                if (newPiggy == null) {
-                  return;
-                }
-                setState(() {
-                  currentPiggy = newPiggy.data;
-                });
-              },
-              child: const Icon(Icons.price_change_outlined),
+            FilledButton.icon(
+              onPressed: _adjust,
+              icon: const Icon(Icons.price_change_outlined, size: 18),
+              label: const Text('Ajustar'),
             ),
             const SizedBox(width: 12),
           ],
@@ -785,10 +1450,10 @@ class PiggyAdjustBalance extends StatefulWidget {
 }
 
 class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
-  final Logger log = Logger("Pages.Home.Piggybank.AdjustBalance");
+  final Logger log = Logger('Pages.Home.Piggybank.AdjustBalance');
 
   final TextEditingController _amountTextController = TextEditingController();
-  TransactionTypeProperty _transactionType = .deposit;
+  TransactionTypeProperty _transactionType = TransactionTypeProperty.deposit;
 
   late double currentAmount;
   late CurrencyRead currency;
@@ -801,15 +1466,15 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
     super.initState();
 
     currentAmount =
-        double.tryParse(widget.piggy.attributes.currentAmount ?? "") ?? 0;
+        double.tryParse(widget.piggy.attributes.currentAmount ?? '') ?? 0;
     hasMultipleAccounts = (widget.piggy.attributes.accounts?.length ?? 1) > 1;
     currency = CurrencyRead(
-      id: widget.piggy.attributes.currencyId ?? "0",
-      type: "currencies",
+      id: widget.piggy.attributes.currencyId ?? '0',
+      type: 'currencies',
       attributes: CurrencyProperties(
-        code: widget.piggy.attributes.currencyCode ?? "",
-        name: "",
-        symbol: widget.piggy.attributes.currencySymbol ?? "",
+        code: widget.piggy.attributes.currencyCode ?? '',
+        name: '',
+        symbol: widget.piggy.attributes.currencySymbol ?? '',
         decimalPlaces: widget.piggy.attributes.currencyDecimalPlaces,
       ),
     );
@@ -819,12 +1484,14 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
               DropdownMenuEntry<String>(value: e.accountId!, label: e.name!),
         )
         .toList(growable: false);
+    if (allAccountNames.isNotEmpty) {
+      selectedAccount = allAccountNames.first.value;
+    }
   }
 
   @override
   void dispose() {
     _amountTextController.dispose();
-
     super.dispose();
   }
 
@@ -832,12 +1499,12 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
   Widget build(BuildContext context) {
     return SimpleDialog(
       title: Text(S.of(context).homePiggyAdjustDialogTitle),
-      clipBehavior: .hardEdge,
+      clipBehavior: Clip.hardEdge,
       children: <Widget>[
         Padding(
-          padding: const .symmetric(horizontal: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
-            crossAxisAlignment: .start,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               if (!hasMultipleAccounts)
                 Text(
@@ -851,14 +1518,14 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                 Text(S.of(context).homePiggySavedMultiple),
                 ...widget.piggy.attributes.accounts!.map(
                   (PiggyBankAccountRead e) => Text(
-                    "• ${e.name}: ${currency.fmt(double.tryParse(e.currentAmount ?? "") ?? 0, context: context)}",
+                    '• ${e.name}: ${currency.fmt(double.tryParse(e.currentAmount ?? '') ?? 0, context: context)}',
                   ),
                 ),
               ],
               const SizedBox(height: 16),
               if (hasMultipleAccounts) ...<Widget>[
-                const SizedBox(height: 16),
                 DropdownMenu<String>(
+                  initialSelection: selectedAccount,
                   dropdownMenuEntries: allAccountNames,
                   label: Text(S.of(context).generalAccount),
                   leadingIcon: const Icon(Icons.account_balance_outlined),
@@ -875,10 +1542,11 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                     backgroundColor: _transactionType.color,
                     onPressed: () {
                       setState(() {
-                        if (_transactionType == .deposit) {
-                          _transactionType = .withdrawal;
+                        if (_transactionType ==
+                            TransactionTypeProperty.deposit) {
+                          _transactionType = TransactionTypeProperty.withdrawal;
                         } else {
-                          _transactionType = .deposit;
+                          _transactionType = TransactionTypeProperty.deposit;
                         }
                       });
                     },
@@ -887,9 +1555,9 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                   Expanded(
                     child: NumberInput(
                       controller: _amountTextController,
-                      hintText: "0.00",
+                      hintText: '0.00',
                       decimals: currency.attributes.decimalPlaces ?? 2,
-                      prefixText: "${currency.attributes.code} ",
+                      prefixText: '${currency.attributes.code} ',
                     ),
                   ),
                 ],
@@ -899,7 +1567,7 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
         ),
         const SizedBox(height: 16),
         OverflowBar(
-          alignment: .end,
+          alignment: MainAxisAlignment.end,
           spacing: 12,
           overflowSpacing: 12,
           children: <Widget>[
@@ -913,7 +1581,6 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                 final NavigatorState nav = Navigator.of(context);
 
                 FocusScope.of(context).unfocus();
-                // Amount handling
                 double amount = NumberInput.evaluateAndUpdate(
                   _amountTextController,
                   decimals: currency.attributes.decimalPlaces ?? 2,
@@ -922,7 +1589,7 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                   nav.pop();
                   return;
                 }
-                if (_transactionType == .withdrawal) {
+                if (_transactionType == TransactionTypeProperty.withdrawal) {
                   amount *= -1;
                 }
                 final List<PiggyBankAccountUpdate> accounts =
@@ -936,18 +1603,14 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                       currentAmount: totalAmount.toString(),
                     ),
                   );
-                  log.finest(
-                    () =>
-                        "New piggy bank total = $totalAmount out of $currentAmount + $amount",
-                  );
                 } else {
-                  for (PiggyBankAccountRead e
+                  for (final PiggyBankAccountRead e
                       in widget.piggy.attributes.accounts!) {
                     accounts.add(
                       PiggyBankAccountUpdate(
                         accountId: e.accountId,
                         currentAmount: selectedAccount == e.accountId
-                            ? ((double.tryParse(e.currentAmount ?? "") ?? 0) +
+                            ? ((double.tryParse(e.currentAmount ?? '') ?? 0) +
                                       amount)
                                   .toString()
                             : e.currentAmount,
@@ -964,20 +1627,18 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                 if (!resp.isSuccessful || resp.body == null) {
                   late String error;
                   try {
-                    final ValidationErrorResponse valError = .fromJson(
-                      json.decode(resp.error.toString()),
-                    );
-                    if (context.mounted) {
-                      error = valError.message ?? S.of(context).errorUnknown;
-                    } else {
-                      error = "[nocontext] Unknown error";
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      error = S.of(context).errorUnknown;
-                    } else {
-                      error = "[nocontext] Unknown error.";
-                    }
+                    final ValidationErrorResponse valError =
+                        ValidationErrorResponse.fromJson(
+                          json.decode(resp.error.toString())
+                              as Map<String, dynamic>,
+                        );
+                    error = context.mounted
+                        ? (valError.message ?? S.of(context).errorUnknown)
+                        : '[nocontext] Unknown error';
+                  } catch (_) {
+                    error = context.mounted
+                        ? S.of(context).errorUnknown
+                        : '[nocontext] Unknown error.';
                   }
 
                   if (context.mounted) {
@@ -986,7 +1647,7 @@ class _PiggyAdjustBalanceState extends State<PiggyAdjustBalance> {
                       builder: (BuildContext context) => AlertDialog(
                         icon: const Icon(Icons.error),
                         title: Text(S.of(context).generalError),
-                        clipBehavior: .hardEdge,
+                        clipBehavior: Clip.hardEdge,
                         actions: <Widget>[
                           FilledButton(
                             child: Text(S.of(context).generalDismiss),

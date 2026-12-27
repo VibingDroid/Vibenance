@@ -2,6 +2,16 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.13] - 2026-12-27
+
+### Added
+- **Gestión completa de Huchas (Piggy Banks):** nuevo diálogo Material 3 Tonal (`PiggyAddEditDialog`) para crear y editar huchas con nombre, importe objetivo, saldo inicial, selección múltiple de cuentas de activo, fechas de inicio y objetivo, grupos con chips rápidos, notas y estado activa/inactiva.
+- **Historial y acciones rápidas en Huchas:** lista de eventos recientes (aportes/retiros e indicador de vínculo a movimientos) bajo la gráfica, menú contextual (*Añadir/retirar*, *Editar*, *Eliminar* con confirmación), filtro para mostrar huchas inactivas, paginación completa y caché offline.
+- **Resumen en Inicio y saldo disponible en Cuentas:** nueva tarjeta compacta *Huchas de ahorro* en Inicio con las 3 principales huchas activas y barra de progreso; en Cuentas de activo se muestra el saldo `Disp.` descontando lo reservado en huchas activas.
+
+### Fixed
+- **Integración de Huchas en el menú lateral:** corregido el registro de acciones (`PageActions` → `NavPageElements`), botón de *Importes disponibles* y FAB de creación.
+
 ## [1.0.12] - 2026-12-27
 
 ### Changed

@@ -28,6 +28,7 @@ class _AccountsPageState extends State<AccountsPage> {
   final FocusNode _searchFocusNode = FocusNode();
 
   List<AccountRead>? _allAccounts;
+  Map<String, double> _piggyReservedByAccount = <String, double>{};
   bool _isLoading = false;
   bool _isRefreshing = false;
   String? _error;
@@ -129,9 +130,34 @@ class _AccountsPageState extends State<AccountsPage> {
         }
       }
 
+      final Map<String, double> reservedByAccount = <String, double>{};
+      try {
+        final Response<PiggyBankArray> piggyResp = await api.v1PiggyBanksGet(
+          page: 1,
+          limit: 100,
+        );
+        if (piggyResp.isSuccessful && piggyResp.body != null) {
+          for (final PiggyBankRead piggy in piggyResp.body!.data) {
+            if (!(piggy.attributes.active ?? false)) continue;
+            for (final PiggyBankAccountRead acc
+                in piggy.attributes.accounts ?? <PiggyBankAccountRead>[]) {
+              final String id = acc.accountId ?? '';
+              if (id.isEmpty) continue;
+              final double amt = double.tryParse(acc.currentAmount ?? '') ?? 0;
+              reservedByAccount.update(
+                id,
+                (double prev) => prev + amt,
+                ifAbsent: () => amt,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+
       if (mounted) {
         setState(() {
           _allAccounts = fetched;
+          _piggyReservedByAccount = reservedByAccount;
           _isLoading = false;
           _isRefreshing = false;
         });
@@ -882,6 +908,25 @@ class _AccountsPageState extends State<AccountsPage> {
                         ],
                       ),
                     ),
+                    if (type == ShortAccountTypeProperty.asset &&
+                        (_piggyReservedByAccount[account.id] ?? 0) >
+                            0) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Disp. ${currency.fmt(balance - _piggyReservedByAccount[account.id]!, context: context)}',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color:
+                              (balance - _piggyReservedByAccount[account.id]!) <
+                                  0
+                              ? FtColors.coralOf(context)
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (account.attributes.interest != null &&
                         account.attributes.interest!.isNotEmpty &&
                         account.attributes.interest != '0') ...<Widget>[
