@@ -66,11 +66,14 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
   bool _isApplying = false;
   String _applyingStatus = '';
 
+  bool _onlyRecurring = true;
   bool _createRules = true;
   bool _retroApplyThisMonth = true;
+  int _hiddenSporadicCount = 0;
 
-  // Datos cargados para recalcular instantáneamente al cambiar de estrategia
+  // Datos cargados para recalcular instantáneamente al cambiar de estrategia o filtro
   Map<String, double> _categorySums = <String, double>{};
+  Map<String, List<double>> _categoryMonthlySpends = <String, List<double>>{};
   Map<String, double> _billHistoricalSpent = <String, double>{};
   List<BillRead> _bills = <BillRead>[];
   Map<String, BillTargetLink> _billLinks = <String, BillTargetLink>{};
@@ -102,23 +105,37 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
     for (final _AutoBudgetRowItem item in _items) {
       item.controller.dispose();
     }
-    final List<AutoBudgetSuggestion> suggestions = computeAutoBudgetSuggestions(
-      categorySums: _categorySums,
-      monthsHorizon: _monthsHorizon,
-      bills: _bills,
-      linksByBillId: _billLinks,
-      billHistoricalSpent: _billHistoricalSpent,
-      strategy: _strategy,
-      existingBudgetDisplayByNorm: _existingBudgetDisplayByNorm,
-    );
+    final List<AutoBudgetSuggestion> allSuggestions =
+        computeAutoBudgetSuggestions(
+          categorySums: _categorySums,
+          categoryMonthlySpends: _categoryMonthlySpends,
+          monthsHorizon: _monthsHorizon,
+          bills: _bills,
+          linksByBillId: _billLinks,
+          billHistoricalSpent: _billHistoricalSpent,
+          strategy: _strategy,
+          existingBudgetDisplayByNorm: _existingBudgetDisplayByNorm,
+          onlyRecurring: false,
+        );
 
-    _items = suggestions
+    _hiddenSporadicCount = allSuggestions
+        .where((AutoBudgetSuggestion s) => !s.isRecurring)
+        .length;
+
+    final List<AutoBudgetSuggestion> visible = _onlyRecurring
+        ? allSuggestions
+              .where((AutoBudgetSuggestion s) => s.isRecurring)
+              .toList()
+        : allSuggestions;
+
+    _items = visible
         .map(
           (AutoBudgetSuggestion s) => _AutoBudgetRowItem(
             suggestion: s,
             isSelected:
-                _strategy != BillBudgetStrategy.historicalOnly ||
-                !s.name.toLowerCase().contains('hipoteca'),
+                s.isRecurring &&
+                (_strategy != BillBudgetStrategy.historicalOnly ||
+                    !s.name.toLowerCase().contains('hipoteca')),
           ),
         )
         .toList();
@@ -135,6 +152,8 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
 
     final DateTime now = ff.tzHandler.sNow().clearTime();
     final Map<String, double> categorySums = <String, double>{};
+    final Map<String, Map<int, double>> categoryByMonthIndex =
+        <String, Map<int, double>>{};
     final Map<String, double> billHistSpent = <String, double>{};
     final DateFormat apiDate = DateFormat('yyyy-MM-dd', 'en_US');
 
@@ -166,6 +185,9 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
               final double amount = (entry.differenceFloat ?? 0.0).abs();
               if (amount > 0) {
                 categorySums[name] = (categorySums[name] ?? 0.0) + amount;
+                final Map<int, double> perMonth = categoryByMonthIndex
+                    .putIfAbsent(name, () => <int, double>{});
+                perMonth[i] = (perMonth[i] ?? 0.0) + amount;
               }
             }
           }
@@ -244,6 +266,10 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
 
       if (!mounted) return;
       _categorySums = categorySums;
+      _categoryMonthlySpends = categoryByMonthIndex.map(
+        (String k, Map<int, double> v) =>
+            MapEntry<String, List<double>>(k, v.values.toList()),
+      );
       _billHistoricalSpent = billHistSpent;
       _bills = fetchedBills;
       _billLinks = links;
@@ -511,8 +537,11 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
     AutoBudgetSuggestion s,
     CurrencyRead currency,
   ) {
+    final String freqSuffix = s.monthsHorizon > 0 && s.activeMonths > 0
+        ? ' · ${s.activeMonths}/${s.monthsHorizon} m'
+        : '';
     if (_strategy == BillBudgetStrategy.historicalOnly) {
-      return 'Media: ${currency.fmt(s.historicalCategoryAvg, decimalDigits: 0, context: context)}/mes';
+      return 'Media: ${currency.fmt(s.historicalCategoryAvg, decimalDigits: 0, context: context)}/mes$freqSuffix';
     }
     final String billsLabel = _strategy == BillBudgetStrategy.monthlyProrated
         ? 'Facturas'
@@ -523,7 +552,7 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
     if (s.billsComponent > 0) {
       return '$billsLabel: ${currency.fmt(s.billsComponent, context: context)}/mes';
     }
-    return 'Variable: ${currency.fmt(s.variableMonthlyAvg, decimalDigits: 0, context: context)}/mes';
+    return 'Variable: ${currency.fmt(s.variableMonthlyAvg, decimalDigits: 0, context: context)}/mes$freqSuffix';
   }
 
   @override
@@ -694,6 +723,32 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
               children: <Widget>[
                 SwitchListTile.adaptive(
                   dense: true,
+                  visualDensity: const VisualDensity(vertical: -3),
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: FtColors.coralOf(context),
+                  title: const Text(
+                    'Solo gastos recurrentes',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    _hiddenSporadicCount > 0
+                        ? '≥${minRecurringMonthsForHorizon(_monthsHorizon)}/$_monthsHorizon meses o con factura ($_hiddenSporadicCount ${_hiddenSporadicCount == 1 ? 'puntual' : 'puntuales'} ${_onlyRecurring ? 'ocultas' : 'visibles'})'
+                        : 'Requiere actividad en ≥${minRecurringMonthsForHorizon(_monthsHorizon)} de $_monthsHorizon meses o factura activa',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  value: _onlyRecurring,
+                  onChanged: _isApplying
+                      ? null
+                      : (bool val) => setState(() {
+                          _onlyRecurring = val;
+                          if (!_isLoading) {
+                            _rebuildItemsFromState();
+                          }
+                        }),
+                ),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  visualDensity: const VisualDensity(vertical: -3),
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: FtColors.coralOf(context),
                   title: const Text(
@@ -711,6 +766,7 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
                 ),
                 SwitchListTile.adaptive(
                   dense: true,
+                  visualDensity: const VisualDensity(vertical: -3),
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: FtColors.coralOf(context),
                   title: const Text(
@@ -845,6 +901,28 @@ class _AutoBudgetSheetState extends State<AutoBudgetSheet> {
                                               ),
                                             ),
                                           ],
+                                        ),
+                                      ),
+                                    ] else if (!s.isRecurring) ...<Widget>[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: cs.surfaceContainerHighest,
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Puntual',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: cs.onSurfaceVariant,
+                                          ),
                                         ),
                                       ),
                                     ],

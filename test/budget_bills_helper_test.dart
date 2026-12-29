@@ -345,6 +345,123 @@ void main() {
       expect(suggestions.first.billsComponent, 0.0);
       expect(suggestions.first.suggestedLimit, 300.0);
     });
+
+    test(
+      'filtra categorías puntuales (Hotel, Seguro vida, Transportes) en 3 y 6 meses',
+      () {
+        expect(minRecurringMonthsForHorizon(3), 2);
+        expect(minRecurringMonthsForHorizon(6), 4);
+        expect(minRecurringMonthsForHorizon(12), 7);
+
+        final List<BillRead> bills = <BillRead>[
+          _makeBill(
+            id: 'bill-hogar',
+            name: 'Seguro hogar',
+            amountMin: '334.92',
+            amountMax: '334.92',
+            repeatFreq: BillRepeatFrequency.yearly,
+            group: 'Seguro hogar',
+            nextExpectedMatch: null,
+          ),
+        ];
+
+        // Horizonte 3 meses: Supermercado (3/3), Farmacia (2/3, 60€/mes),
+        // Seguro vida (1/3), Transportes (1.45€ + 65.66€ => solo 1 mes >= 5€),
+        // Hotel (12€ + 13.95€ => 2/3 pero media 8.65€ < 15€)
+        final Map<String, double> sums3m = <String, double>{
+          'Supermercado': 1112.81,
+          'Farmacia': 180.75,
+          'Seguro vida': 66.80,
+          'Transportes': 67.11,
+          'Hotel': 25.95,
+        };
+        final Map<String, List<double>> monthly3m = <String, List<double>>{
+          'Supermercado': <double>[384.02, 320.37, 408.42],
+          'Farmacia': <double>[130.65, 50.10],
+          'Seguro vida': <double>[66.80],
+          'Transportes': <double>[65.66, 1.45],
+          'Hotel': <double>[13.95, 12.00],
+        };
+
+        final List<AutoBudgetSuggestion> onlyRec3m =
+            computeAutoBudgetSuggestions(
+              categorySums: sums3m,
+              categoryMonthlySpends: monthly3m,
+              monthsHorizon: 3,
+              bills: bills,
+              linksByBillId: const <String, BillTargetLink>{},
+              billHistoricalSpent: const <String, double>{},
+              strategy: BillBudgetStrategy.monthlyProrated,
+              onlyRecurring: true,
+              now: now,
+            );
+
+        final List<String> names3m = onlyRec3m
+            .map((AutoBudgetSuggestion s) => s.name)
+            .toList();
+        expect(
+          names3m,
+          containsAll(<String>['Supermercado', 'Farmacia', 'Seguro hogar']),
+        );
+        expect(names3m, isNot(contains('Seguro vida')));
+        expect(names3m, isNot(contains('Transportes')));
+        expect(names3m, isNot(contains('Hotel')));
+
+        // Con onlyRecurring=false devuelve todas pero marca las puntuales y las ordena al final
+        final List<AutoBudgetSuggestion> all3m = computeAutoBudgetSuggestions(
+          categorySums: sums3m,
+          categoryMonthlySpends: monthly3m,
+          monthsHorizon: 3,
+          bills: bills,
+          linksByBillId: const <String, BillTargetLink>{},
+          billHistoricalSpent: const <String, double>{},
+          strategy: BillBudgetStrategy.monthlyProrated,
+          onlyRecurring: false,
+          now: now,
+        );
+        final Map<String, bool> recurringFlag = <String, bool>{
+          for (final AutoBudgetSuggestion s in all3m) s.name: s.isRecurring,
+        };
+        expect(recurringFlag['Supermercado'], isTrue);
+        expect(recurringFlag['Farmacia'], isTrue);
+        expect(recurringFlag['Seguro hogar'], isTrue);
+        expect(recurringFlag['Seguro vida'], isFalse);
+        expect(recurringFlag['Transportes'], isFalse);
+        expect(recurringFlag['Hotel'], isFalse);
+
+        // Horizonte 6 meses: Hotel (3/6) y Transportes (2/6 >= 5€) quedan excluidas (< 4/6)
+        final List<AutoBudgetSuggestion> onlyRec6m =
+            computeAutoBudgetSuggestions(
+              categorySums: <String, double>{
+                'Restaurante': 1657.66,
+                'Hotel': 924.15,
+                'Transportes': 808.18,
+              },
+              categoryMonthlySpends: <String, List<double>>{
+                'Restaurante': <double>[
+                  242.52,
+                  168.62,
+                  355.08,
+                  528.03,
+                  62.39,
+                  301.02,
+                ],
+                'Hotel': <double>[898.20, 12.00, 13.95],
+                'Transportes': <double>[741.07, 1.45, 65.66],
+              },
+              monthsHorizon: 6,
+              bills: const <BillRead>[],
+              linksByBillId: const <String, BillTargetLink>{},
+              billHistoricalSpent: const <String, double>{},
+              strategy: BillBudgetStrategy.historicalOnly,
+              onlyRecurring: true,
+              now: now,
+            );
+        expect(onlyRec6m.map((AutoBudgetSuggestion s) => s.name), <String>[
+          'Restaurante',
+        ]);
+      },
+    );
   });
 
   group('ProgressBar con tramo comprometido', () {

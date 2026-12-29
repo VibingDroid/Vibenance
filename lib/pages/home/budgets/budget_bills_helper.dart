@@ -83,6 +83,42 @@ class BudgetBillsSummary {
   bool get hasPending => pendingBills.isNotEmpty && pendingAmount > 0;
 }
 
+/// Gasto mínimo en un mes para contarlo como mes con actividad significativa
+/// (evita que micro-cargos de 1-2 € hagan pasar una categoría puntual por recurrente).
+const double kMinSignificantMonthSpend = 5.0;
+
+/// Media mensual mínima exigida cuando la categoría no aparece en todos los meses
+/// del horizonte (p. ej. 2 de 3 meses con cargos residuales pequeños de un viaje).
+const double kMinPartialRecurrenceAvg = 15.0;
+
+/// Número mínimo de meses con gasto significativo para considerar recurrente
+/// una categoría en un horizonte de [monthsHorizon] meses (mayoría estricta:
+/// 2/3, 4/6, 7/12).
+int minRecurringMonthsForHorizon(int monthsHorizon) {
+  final int safe = monthsHorizon > 0 ? monthsHorizon : 1;
+  if (safe == 1) return 1;
+  return (safe ~/ 2) + 1;
+}
+
+/// Determina si una categoría con importes mensuales [monthlySpends] se considera
+/// recurrente dentro de un horizonte de [monthsHorizon] meses.
+bool isHistoricalCategoryRecurring({
+  required List<double> monthlySpends,
+  required int monthsHorizon,
+  required double monthlyAvg,
+}) {
+  final int safeMonths = monthsHorizon > 0 ? monthsHorizon : 1;
+  final int significantMonths = monthlySpends
+      .where((double v) => v >= kMinSignificantMonthSpend)
+      .length;
+  final int minMonths = minRecurringMonthsForHorizon(safeMonths);
+  if (significantMonths < minMonths) return false;
+  if (significantMonths < safeMonths && monthlyAvg < kMinPartialRecurrenceAvg) {
+    return false;
+  }
+  return true;
+}
+
 /// Propuesta de presupuesto calculada combinando gasto variable histórico + facturas.
 class AutoBudgetSuggestion {
   const AutoBudgetSuggestion({
@@ -92,6 +128,10 @@ class AutoBudgetSuggestion {
     required this.billsComponent,
     required this.linkedBills,
     required this.suggestedLimit,
+    this.activeMonths = 0,
+    this.significantMonths = 0,
+    this.monthsHorizon = 0,
+    this.isRecurring = true,
   });
 
   final String name;
@@ -100,6 +140,10 @@ class AutoBudgetSuggestion {
   final double billsComponent;
   final List<BillRead> linkedBills;
   final double suggestedLimit;
+  final int activeMonths;
+  final int significantMonths;
+  final int monthsHorizon;
+  final bool isRecurring;
 
   bool get hasBills => linkedBills.isNotEmpty;
 }
@@ -283,6 +327,9 @@ List<AutoBudgetSuggestion> computeAutoBudgetSuggestions({
   required Map<String, double> billHistoricalSpent,
   required BillBudgetStrategy strategy,
   Map<String, String> existingBudgetDisplayByNorm = const <String, String>{},
+  Map<String, List<double>> categoryMonthlySpends =
+      const <String, List<double>>{},
+  bool onlyRecurring = false,
   DateTime? now,
 }) {
   final int safeMonths = monthsHorizon > 0 ? monthsHorizon : 1;
@@ -300,13 +347,24 @@ List<AutoBudgetSuggestion> computeAutoBudgetSuggestions({
     displayByNorm[e.key] = e.value;
   }
 
-  // Normalizar sumas históricas por bucket
+  // Normalizar sumas históricas y desglose mensual por bucket
   final Map<String, double> histSumByNorm = <String, double>{};
   for (final MapEntry<String, double> e in categorySums.entries) {
     final String norm = normalizeBudgetKey(e.key);
     if (norm.isEmpty) continue;
     histSumByNorm[norm] = (histSumByNorm[norm] ?? 0.0) + e.value;
   }
+  final Map<String, List<double>> monthlySpendsByNorm =
+      <String, List<double>>{};
+  for (final MapEntry<String, List<double>> e
+      in categoryMonthlySpends.entries) {
+    final String norm = normalizeBudgetKey(e.key);
+    if (norm.isEmpty) continue;
+    monthlySpendsByNorm
+        .putIfAbsent(norm, () => <double>[])
+        .addAll(e.value.where((double v) => v > 0));
+  }
+  final bool hasMonthlyData = monthlySpendsByNorm.isNotEmpty;
 
   // Agrupar facturas activas por bucket y descontar su gasto histórico
   // de la categoría real en la que Firefly lo contabilizó (evita doble cómputo
@@ -347,9 +405,23 @@ List<AutoBudgetSuggestion> computeAutoBudgetSuggestions({
     final double rawHistTotal = histSumByNorm[norm] ?? 0.0;
     final double rawHistAvg = rawHistTotal / safeMonths;
     final List<BillRead> bucketBills = billsByNorm[norm] ?? const <BillRead>[];
+    final List<double> monthlySpends =
+        monthlySpendsByNorm[norm] ?? const <double>[];
+    final int activeMonths = monthlySpends.length;
+    final int significantMonths = monthlySpends
+        .where((double v) => v >= kMinSignificantMonthSpend)
+        .length;
 
     if (strategy == BillBudgetStrategy.historicalOnly) {
       if (rawHistAvg < 5.0) continue;
+      final bool recurring =
+          !hasMonthlyData ||
+          isHistoricalCategoryRecurring(
+            monthlySpends: monthlySpends,
+            monthsHorizon: safeMonths,
+            monthlyAvg: rawHistAvg,
+          );
+      if (onlyRecurring && !recurring) continue;
       final double suggested = _roundVariableLimit(rawHistAvg);
       suggestions.add(
         AutoBudgetSuggestion(
@@ -359,6 +431,10 @@ List<AutoBudgetSuggestion> computeAutoBudgetSuggestions({
           billsComponent: 0.0,
           linkedBills: bucketBills,
           suggestedLimit: suggested,
+          activeMonths: activeMonths,
+          significantMonths: significantMonths,
+          monthsHorizon: safeMonths,
+          isRecurring: recurring,
         ),
       );
       continue;
@@ -381,6 +457,16 @@ List<AutoBudgetSuggestion> computeAutoBudgetSuggestions({
     if (combined < 5.0 && bucketBills.isEmpty) continue;
     if (combined <= 0.0) continue;
 
+    final bool recurring =
+        bucketBills.isNotEmpty ||
+        !hasMonthlyData ||
+        isHistoricalCategoryRecurring(
+          monthlySpends: monthlySpends,
+          monthsHorizon: safeMonths,
+          monthlyAvg: variableMonthlyAvg,
+        );
+    if (onlyRecurring && !recurring) continue;
+
     double suggested;
     if (variableMonthlyAvg < 1.0 && billsComponent > 0.0) {
       // Presupuesto dominado por facturas: cubrir siempre el importe sin quedarse corto
@@ -400,11 +486,18 @@ List<AutoBudgetSuggestion> computeAutoBudgetSuggestions({
         billsComponent: billsComponent,
         linkedBills: bucketBills,
         suggestedLimit: suggested,
+        activeMonths: activeMonths,
+        significantMonths: significantMonths,
+        monthsHorizon: safeMonths,
+        isRecurring: recurring,
       ),
     );
   }
 
   suggestions.sort((AutoBudgetSuggestion a, AutoBudgetSuggestion b) {
+    if (a.isRecurring != b.isRecurring) {
+      return a.isRecurring ? -1 : 1;
+    }
     final int bySuggested = b.suggestedLimit.compareTo(a.suggestedLimit);
     if (bySuggested != 0) return bySuggested;
     return a.name.toLowerCase().compareTo(b.name.toLowerCase());
