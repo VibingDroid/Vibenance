@@ -17,6 +17,7 @@ import 'package:vibenance/pages/bills/addedit.dart';
 import 'package:vibenance/pages/bills/bill_helpers.dart';
 import 'package:vibenance/pages/bills/billdetails.dart';
 import 'package:vibenance/pages/home.dart';
+import 'package:vibenance/pages/home/budgets/sync_group_budget_dialog.dart';
 import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
@@ -775,6 +776,17 @@ class BillsPageState extends State<BillsPage>
             onClearGroup: effectiveGroupKey != null
                 ? () => setState(() => _selectedGroupKey = null)
                 : null,
+            onSyncBudget:
+                effectiveGroupKey != null &&
+                    effectiveGroupKey != kUngroupedBillKey &&
+                    (summaryStats.monthlyEquivTotal > 0 ||
+                        summaryStats.periodTotal > 0)
+                ? () => _syncGroupBudget(
+                    summaryStats,
+                    defaultCurrency,
+                    initialMetric: BillGroupMetric.monthly,
+                  )
+                : null,
           ),
           if (hasGroups && effectiveGroupKey == null) ...<Widget>[
             const SizedBox(height: 12),
@@ -1023,6 +1035,29 @@ class BillsPageState extends State<BillsPage>
     );
   }
 
+  Future<void> _syncGroupBudget(
+    BillGroupStats stats,
+    CurrencyRead currency, {
+    BillGroupMetric? initialMetric,
+  }) async {
+    final SyncGroupBudgetResult? result = await SyncGroupBudgetDialog.show(
+      context,
+      stats: stats,
+      selectedMonth: _selectedMonth,
+      initialMetric: initialMetric ?? _groupStatsMetric,
+    );
+    if (result != null && mounted) {
+      final String verb = result.createdNew ? 'creado' : 'actualizado';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Presupuesto "${result.budgetName}" $verb (${currency.fmt(result.amount, context: context)})',
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _buildGroupStatsCard(
     BuildContext context, {
     required CurrencyRead currency,
@@ -1261,7 +1296,25 @@ class BillsPageState extends State<BillsPage>
                     ],
                   ),
                 ),
-                const SizedBox(width: 2),
+                if (stats.key != kUngroupedBillKey &&
+                    (stats.monthlyEquivTotal > 0 ||
+                        stats.periodTotal > 0)) ...<Widget>[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Sincronizar presupuesto',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 30,
+                      minHeight: 30,
+                    ),
+                    iconSize: 17,
+                    color: FtColors.primaryOf(context),
+                    icon: const Icon(Icons.account_balance_wallet_outlined),
+                    onPressed: () => _syncGroupBudget(stats, currency),
+                  ),
+                ] else
+                  const SizedBox(width: 2),
                 Icon(
                   Icons.chevron_right_rounded,
                   size: 18,
@@ -1309,6 +1362,7 @@ class BillsPageState extends State<BillsPage>
     String? selectedGroupLabel,
     double globalMonthlyTotal = 0.0,
     VoidCallback? onClearGroup,
+    VoidCallback? onSyncBudget,
   }) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final double periodTotal = stats.periodTotal;
@@ -1548,6 +1602,26 @@ class BillsPageState extends State<BillsPage>
                     ),
                   ),
                 ],
+              ),
+            ],
+            if (onSyncBudget != null) ...<Widget>[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: onSyncBudget,
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 17,
+                  ),
+                  label: const Text('Sincronizar presupuesto del grupo'),
+                ),
               ),
             ],
           ],

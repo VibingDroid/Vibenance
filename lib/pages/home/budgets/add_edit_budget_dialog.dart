@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:vibenance/auth.dart';
+import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+import 'package:vibenance/pages/home/budgets/budget_bills_helper.dart';
 import 'package:vibenance/theme.dart';
 import 'package:vibenance/widgets/category_icon.dart';
 
@@ -11,12 +13,16 @@ class AddEditBudgetDialog extends StatefulWidget {
   final BudgetRead? budget;
   final BudgetLimitRead? limit;
   final DateTime selectedMonth;
+  final List<BillRead>? bills;
+  final Map<String, BillTargetLink>? billLinks;
 
   const AddEditBudgetDialog({
     super.key,
     this.budget,
     this.limit,
     required this.selectedMonth,
+    this.bills,
+    this.billLinks,
   });
 
   static Future<bool?> show(
@@ -24,6 +30,8 @@ class AddEditBudgetDialog extends StatefulWidget {
     BudgetRead? budget,
     BudgetLimitRead? limit,
     required DateTime selectedMonth,
+    List<BillRead>? bills,
+    Map<String, BillTargetLink>? billLinks,
   }) {
     return showDialog<bool>(
       context: context,
@@ -31,6 +39,8 @@ class AddEditBudgetDialog extends StatefulWidget {
         budget: budget,
         limit: limit,
         selectedMonth: selectedMonth,
+        bills: bills,
+        billLinks: billLinks,
       ),
     );
   }
@@ -45,6 +55,9 @@ class _AddEditBudgetDialogState extends State<AddEditBudgetDialog> {
   late final TextEditingController _amountController;
   bool _autoRenew = true;
   bool _isSaving = false;
+
+  List<BillRead> _bills = <BillRead>[];
+  Map<String, BillTargetLink> _billLinks = <String, BillTargetLink>{};
 
   @override
   void initState() {
@@ -63,12 +76,40 @@ class _AddEditBudgetDialogState extends State<AddEditBudgetDialog> {
     }
 
     _amountController = TextEditingController(
-      text: initialAmount > 0 ? initialAmount.toStringAsFixed(0) : '',
+      text: initialAmount > 0 ? formatBudgetInputAmount(initialAmount) : '',
     );
 
     _autoRenew =
         widget.budget == null ||
         widget.budget?.attributes.autoBudgetType != AutoBudgetType.none;
+
+    if (widget.bills != null) {
+      _bills = widget.bills!;
+      _billLinks = widget.billLinks ?? readCachedBillTargetLinks();
+    } else {
+      _billLinks = readCachedBillTargetLinks();
+      _loadBillsLazily();
+    }
+  }
+
+  Future<void> _loadBillsLazily() async {
+    try {
+      final FireflyService ff = context.read<FireflyService>();
+      final List<BillRead> bills = await fetchBillsForMonth(
+        ff.api,
+        month: widget.selectedMonth,
+        currencyId: ff.defaultCurrency.id,
+      );
+      if (!mounted) return;
+      setState(() => _bills = bills);
+      final Map<String, BillTargetLink> links = await fetchBillTargetLinks(
+        ff.api,
+        bills,
+      );
+      if (mounted) {
+        setState(() => _billLinks = links);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -178,13 +219,28 @@ class _AddEditBudgetDialogState extends State<AddEditBudgetDialog> {
     }
   }
 
+  void _applySuggestedAmount(double value) {
+    _amountController.text = formatBudgetInputAmount(value);
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isEditing = widget.budget != null;
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final CurrencyRead currency = context
+        .read<FireflyService>()
+        .defaultCurrency;
     final String monthName = DateFormat(
       'MMMM yyyy',
       'es_ES',
     ).format(widget.selectedMonth);
+
+    final BudgetBillsSummary billsSummary = computeSingleBudgetBillsSummary(
+      budgetName: _nameController.text,
+      bills: _bills,
+      linksByBillId: _billLinks,
+    );
 
     return AlertDialog(
       title: Text(isEditing ? 'Editar presupuesto' : 'Nuevo presupuesto'),
@@ -231,7 +287,7 @@ class _AddEditBudgetDialogState extends State<AddEditBudgetDialog> {
               TextFormField(
                 controller: _amountController,
                 decoration: InputDecoration(
-                  labelText: 'Límite mensual (€)',
+                  labelText: 'Límite mensual (${currency.attributes.symbol})',
                   hintText: 'ej. 200',
                   border: const OutlineInputBorder(),
                   prefixIcon: const Icon(Icons.euro),
@@ -253,6 +309,100 @@ class _AddEditBudgetDialogState extends State<AddEditBudgetDialog> {
                   return null;
                 },
               ),
+              if (!billsSummary.isEmpty) ...<Widget>[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: cs.outlineVariant.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.event_repeat_rounded,
+                            size: 16,
+                            color: FtColors.primaryOf(context),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Facturas asociadas (${billsSummary.bills.length})',
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: FtColors.primaryOf(context),
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        billsSummary.bills
+                            .map((BillRead b) => b.attributes.name ?? 'Factura')
+                            .take(4)
+                            .join(', '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          if (billsSummary.monthlyEquivTotal > 0)
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(
+                                Icons.calendar_month_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                'Mensual: ${currency.fmt(billsSummary.monthlyEquivTotal, context: context)}',
+                              ),
+                              onPressed: _isSaving
+                                  ? null
+                                  : () => _applySuggestedAmount(
+                                      billsSummary.monthlyEquivTotal,
+                                    ),
+                            ),
+                          if (billsSummary.periodExpectedTotal > 0 &&
+                              (billsSummary.periodExpectedTotal -
+                                          billsSummary.monthlyEquivTotal)
+                                      .abs() >
+                                  0.01)
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(
+                                Icons.today_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                'Este mes: ${currency.fmt(billsSummary.periodExpectedTotal, context: context)}',
+                              ),
+                              onPressed: _isSaving
+                                  ? null
+                                  : () => _applySuggestedAmount(
+                                      billsSummary.periodExpectedTotal,
+                                    ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,

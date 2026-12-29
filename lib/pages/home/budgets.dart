@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:chopper/chopper.dart' show Response;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -7,9 +9,10 @@ import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/budgets/add_edit_budget_dialog.dart';
-import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/pages/home/budgets/auto_budget_sheet.dart';
+import 'package:vibenance/pages/home/budgets/budget_bills_helper.dart';
 import 'package:vibenance/pages/home/budgets/budget_options_sheet.dart';
+import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
 import 'package:vibenance/widgets/category_icon.dart';
@@ -33,6 +36,10 @@ class _HomeBudgetsState extends State<HomeBudgets> {
   List<BudgetRead> _budgets = <BudgetRead>[];
   final Map<String, BudgetLimitRead> _limitsByBudgetId =
       <String, BudgetLimitRead>{};
+  List<BillRead> _bills = <BillRead>[];
+  Map<String, BillTargetLink> _billLinks = <String, BillTargetLink>{};
+  Map<String, BudgetBillsSummary> _billsByBudgetId =
+      <String, BudgetBillsSummary>{};
 
   @override
   void initState() {
@@ -99,9 +106,15 @@ class _HomeBudgetsState extends State<HomeBudgets> {
       final (
         Response<BudgetArray> respBudgets,
         Response<BudgetLimitArray> respLimits,
+        List<BillRead> fetchedBills,
       ) = await (
         api.v1BudgetsGet(start: startStr, end: endStr, limit: 100),
         api.v1BudgetLimitsGet(start: startStr, end: endStr),
+        fetchBillsForMonth(
+          api,
+          month: _selectedMonth,
+          currencyId: ff.defaultCurrency.id,
+        ).catchError((_) => <BillRead>[]),
       ).wait;
 
       final Map<String, BudgetLimitRead> limitsMap =
@@ -157,14 +170,48 @@ class _HomeBudgetsState extends State<HomeBudgets> {
         return a.attributes.name.compareTo(b.attributes.name);
       });
 
+      final Map<String, BillTargetLink> cachedLinks = _billLinks.isNotEmpty
+          ? _billLinks
+          : readCachedBillTargetLinks();
+      final Map<String, BudgetBillsSummary> initialBillsMap =
+          computeBudgetBillsMap(
+            budgets: budgetsList,
+            bills: fetchedBills,
+            linksByBillId: cachedLinks,
+          );
+
       if (mounted) {
         setState(() {
           _budgets = budgetsList;
           _limitsByBudgetId
             ..clear()
             ..addAll(limitsMap);
+          _bills = fetchedBills;
+          _billLinks = cachedLinks;
+          _billsByBudgetId = initialBillsMap;
           _isLoading = false;
         });
+      }
+
+      // Refrescar vínculos bill -> presupuesto en segundo plano sin bloquear la UI
+      if (fetchedBills.isNotEmpty) {
+        unawaited(
+          fetchBillTargetLinks(api, fetchedBills).then((
+            Map<String, BillTargetLink> freshLinks,
+          ) {
+            if (!mounted) return;
+            final Map<String, BudgetBillsSummary> freshMap =
+                computeBudgetBillsMap(
+                  budgets: _budgets,
+                  bills: _bills,
+                  linksByBillId: freshLinks,
+                );
+            setState(() {
+              _billLinks = freshLinks;
+              _billsByBudgetId = freshMap;
+            });
+          }),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -223,6 +270,8 @@ class _HomeBudgetsState extends State<HomeBudgets> {
     final bool? changed = await AutoBudgetSheet.show(
       context,
       selectedMonth: _selectedMonth,
+      initialBills: _bills.isNotEmpty ? _bills : null,
+      initialBillLinks: _billLinks.isNotEmpty ? _billLinks : null,
     );
     if (changed ?? false) {
       await _fetchBudgets();
@@ -233,6 +282,8 @@ class _HomeBudgetsState extends State<HomeBudgets> {
     final bool? changed = await AddEditBudgetDialog.show(
       context,
       selectedMonth: _selectedMonth,
+      bills: _bills,
+      billLinks: _billLinks,
     );
     if (changed ?? false) {
       await _fetchBudgets();
@@ -382,12 +433,19 @@ class _HomeBudgetsState extends State<HomeBudgets> {
         .read<FireflyService>()
         .defaultCurrency;
 
-    // Totales globales
+    // Totales globales (gastado + comprometido en facturas pendientes)
     double totalLimit = 0.0;
     double totalSpent = 0.0;
+    double totalPendingBills = 0.0;
+    int totalPendingBillsCount = 0;
 
     for (final BudgetRead b in _budgets) {
       final BudgetLimitRead? limit = _limitsByBudgetId[b.id];
+      final BudgetBillsSummary? billSum = _billsByBudgetId[b.id];
+      if (billSum != null && billSum.hasPending) {
+        totalPendingBills += billSum.pendingAmount;
+        totalPendingBillsCount += billSum.pendingBills.length;
+      }
       if (limit != null) {
         totalLimit += double.tryParse(limit.attributes.amount ?? '') ?? 0.0;
         if (limit.attributes.spent?.isNotEmpty ?? false) {
@@ -413,8 +471,12 @@ class _HomeBudgetsState extends State<HomeBudgets> {
     }
 
     final double totalRemaining = totalLimit - totalSpent;
+    final double totalRealRemaining = totalRemaining - totalPendingBills;
     final double globalProgress = totalLimit > 0
         ? (totalSpent / totalLimit)
+        : 0.0;
+    final double globalCommittedProgress = totalLimit > 0
+        ? (totalPendingBills / totalLimit)
         : 0.0;
     final bool isGlobalOver = totalSpent > totalLimit;
 
@@ -464,7 +526,11 @@ class _HomeBudgetsState extends State<HomeBudgets> {
                   totalLimit: totalLimit,
                   totalSpent: totalSpent,
                   totalRemaining: totalRemaining,
+                  totalPendingBills: totalPendingBills,
+                  totalPendingBillsCount: totalPendingBillsCount,
+                  totalRealRemaining: totalRealRemaining,
                   globalProgress: globalProgress,
+                  globalCommittedProgress: globalCommittedProgress,
                   globalBarColor: globalBarColor,
                   isGlobalOver: isGlobalOver,
                   daysRemaining: daysRemaining,
@@ -594,14 +660,25 @@ class _HomeBudgetsState extends State<HomeBudgets> {
     required double totalLimit,
     required double totalSpent,
     required double totalRemaining,
+    required double totalPendingBills,
+    required int totalPendingBillsCount,
+    required double totalRealRemaining,
     required double globalProgress,
+    required double globalCommittedProgress,
     required Color globalBarColor,
     required bool isGlobalOver,
     required int daysRemaining,
   }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool hasPendingBills = totalPendingBills > 0;
+    final bool isProjectedOver = totalRealRemaining < 0;
+    final double effectiveRemainingForDaily = hasPendingBills
+        ? totalRealRemaining
+        : totalRemaining;
+
     return Card(
       elevation: 0,
-      color: Theme.of(context).colorScheme.surfaceContainer,
+      color: cs.surfaceContainer,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -620,7 +697,7 @@ class _HomeBudgetsState extends State<HomeBudgets> {
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         letterSpacing: 1.1,
                         fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: cs.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -653,7 +730,11 @@ class _HomeBudgetsState extends State<HomeBudgets> {
             const SizedBox(height: 16),
             ProgressBar(
               progress: globalProgress,
+              secondaryProgress: globalCommittedProgress,
               color: globalBarColor,
+              secondaryColor: FtColors.warningOf(
+                context,
+              ).withValues(alpha: 0.55),
               height: 8,
             ),
             const SizedBox(height: 14),
@@ -684,15 +765,63 @@ class _HomeBudgetsState extends State<HomeBudgets> {
                     ),
                   ],
                 ),
-                if (_isCurrentMonth && !isGlobalOver && totalRemaining > 0)
+                if (_isCurrentMonth &&
+                    !isGlobalOver &&
+                    effectiveRemainingForDaily > 0)
                   Text(
-                    '~${currency.fmt(totalRemaining / daysRemaining, decimalDigits: 0, context: context)}/día ($daysRemaining d)',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                    '~${currency.fmt(effectiveRemainingForDaily / daysRemaining, decimalDigits: 0, context: context)}/día ($daysRemaining d)',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
               ],
             ),
+            if (hasPendingBills) ...<Widget>[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.event_repeat_rounded,
+                      size: 15,
+                      color: FtColors.warningOf(context),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        'Facturas pend. ($totalPendingBillsCount): ${currency.fmt(totalPendingBills, decimalDigits: 0, context: context)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      isProjectedOver
+                          ? 'Prev. +${currency.fmt(totalRealRemaining.abs(), decimalDigits: 0, context: context)}'
+                          : 'Libre real: ${currency.fmt(totalRealRemaining, decimalDigits: 0, context: context)}',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: isProjectedOver
+                            ? FtColors.coralOf(context)
+                            : cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -868,10 +997,19 @@ class _HomeBudgetsState extends State<HomeBudgets> {
                       .abs();
             }
 
+            final BudgetBillsSummary billsSummary =
+                _billsByBudgetId[budget.id] ?? BudgetBillsSummary.empty;
+            final double pendingBills = billsSummary.pendingAmount;
             final double progress = limitAmount > 0
                 ? (spentAmount / limitAmount)
                 : 0.0;
+            final double committedProgress = limitAmount > 0
+                ? (pendingBills / limitAmount)
+                : 0.0;
             final bool isOver = spentAmount > limitAmount;
+            final double realRemaining =
+                limitAmount - spentAmount - pendingBills;
+            final bool isProjectedOver = realRemaining < 0;
 
             Color barColor;
             if (progress <= 0.75) {
@@ -897,6 +1035,9 @@ class _HomeBudgetsState extends State<HomeBudgets> {
                     limit: limit,
                     selectedMonth: _selectedMonth,
                     onOpenTransactions: widget.onOpenBudgetTransactions,
+                    billsSummary: billsSummary,
+                    allBills: _bills,
+                    billLinks: _billLinks,
                   );
                   if (changed ?? false) {
                     await _fetchBudgets();
@@ -976,9 +1117,80 @@ class _HomeBudgetsState extends State<HomeBudgets> {
                       const SizedBox(height: 12),
                       ProgressBar(
                         progress: progress,
+                        secondaryProgress: committedProgress,
                         color: barColor,
+                        secondaryColor: FtColors.warningOf(
+                          context,
+                        ).withValues(alpha: 0.55),
                         height: 5,
                       ),
+                      if (billsSummary.hasPending) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.event_repeat_rounded,
+                              size: 13,
+                              color: FtColors.warningOf(context),
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                'Comprometido: ${currency.fmt(pendingBills, decimalDigits: 0, context: context)} (${billsSummary.pendingBills.length} ${billsSummary.pendingBills.length == 1 ? 'fact.' : 'facts.'})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              isProjectedOver
+                                  ? 'Prev. +${currency.fmt(realRemaining.abs(), decimalDigits: 0, context: context)}'
+                                  : 'Libre real: ${currency.fmt(realRemaining, decimalDigits: 0, context: context)}',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: isProjectedOver
+                                        ? FtColors.coralOf(context)
+                                        : Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ] else if (!billsSummary.isEmpty) ...<Widget>[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.event_repeat_rounded,
+                              size: 12,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              billsSummary.paidBills.isNotEmpty
+                                  ? 'Facturas: ${currency.fmt(billsSummary.paidAmount, decimalDigits: 0, context: context)} pagadas'
+                                  : 'Facturas: ~${currency.fmt(billsSummary.monthlyEquivTotal, decimalDigits: 0, context: context)}/mes (${billsSummary.bills.length})',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (limit == null) ...<Widget>[
                         const SizedBox(height: 8),
                         Row(
