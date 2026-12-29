@@ -8,6 +8,140 @@ import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.d
 /// Estado de una factura (Bill) en el período consultado.
 enum BillPeriodStatus { inactive, paid, dueSoon, expected, notExpected }
 
+/// Métrica principal para las estadísticas por grupo de facturas.
+enum BillGroupMetric { monthly, period, annual }
+
+/// Clave interna reservada para facturas sin grupo asignado.
+const String kUngroupedBillKey = '__ungrouped__';
+
+/// Devuelve la clave normalizada de grupo de una factura (`objectGroupTitle`
+/// recortado o [kUngroupedBillKey] si no pertenece a ninguno).
+String billGroupKey(BillRead bill) {
+  final String raw = (bill.attributes.objectGroupTitle ?? '').trim();
+  return raw.isNotEmpty ? raw : kUngroupedBillKey;
+}
+
+/// Nombre visible de un grupo a partir de su clave.
+String billGroupDisplayName(String groupKey, String ungroupedLabel) =>
+    groupKey == kUngroupedBillKey ? ungroupedLabel : groupKey;
+
+/// Estadísticas agregadas de un conjunto o grupo de facturas.
+class BillGroupStats {
+  const BillGroupStats({
+    required this.key,
+    required this.label,
+    required this.totalCount,
+    required this.activeCount,
+    required this.paidCount,
+    required this.pendingCount,
+    required this.paidTotal,
+    required this.pendingTotal,
+    required this.monthlyEquivTotal,
+  });
+
+  final String key;
+  final String label;
+  final int totalCount;
+  final int activeCount;
+  final int paidCount;
+  final int pendingCount;
+  final double paidTotal;
+  final double pendingTotal;
+  final double monthlyEquivTotal;
+
+  double get periodTotal => paidTotal + pendingTotal;
+  double get annualEquivTotal => monthlyEquivTotal * 12.0;
+  double get progress =>
+      periodTotal > 0 ? (paidTotal / periodTotal).clamp(0.0, 1.0) : 0.0;
+
+  double valueForMetric(BillGroupMetric metric) => switch (metric) {
+    BillGroupMetric.monthly => monthlyEquivTotal,
+    BillGroupMetric.period => periodTotal,
+    BillGroupMetric.annual => annualEquivTotal,
+  };
+}
+
+/// Calcula las estadísticas agregadas de una colección de facturas.
+BillGroupStats computeBillAggregateStats(
+  Iterable<BillRead> bills, {
+  String key = '__all__',
+  String label = 'Todas',
+  DateTime? now,
+}) {
+  int totalCount = 0;
+  int activeCount = 0;
+  int paidCount = 0;
+  int pendingCount = 0;
+  double paidTotal = 0.0;
+  double pendingTotal = 0.0;
+  double monthlyEquivTotal = 0.0;
+
+  for (final BillRead b in bills) {
+    totalCount++;
+    final bool active = b.attributes.active ?? true;
+    if (!active) continue;
+    activeCount++;
+    monthlyEquivTotal += billMonthlyEquivalent(b);
+    final BillPeriodStatus st = billPeriodStatus(b, now: now);
+    if (st == BillPeriodStatus.paid) {
+      paidCount++;
+      paidTotal += billPaidAmountInPeriod(b);
+    } else if (st == BillPeriodStatus.dueSoon ||
+        st == BillPeriodStatus.expected) {
+      pendingCount++;
+      pendingTotal += billAverageAmount(b);
+    }
+  }
+
+  return BillGroupStats(
+    key: key,
+    label: label,
+    totalCount: totalCount,
+    activeCount: activeCount,
+    paidCount: paidCount,
+    pendingCount: pendingCount,
+    paidTotal: paidTotal,
+    pendingTotal: pendingTotal,
+    monthlyEquivTotal: monthlyEquivTotal,
+  );
+}
+
+/// Agrupa facturas por `objectGroupTitle` y calcula estadísticas por grupo,
+/// ordenadas por coste mensual equivalente descendente.
+List<BillGroupStats> computeBillGroupStats(
+  Iterable<BillRead> bills, {
+  required String ungroupedLabel,
+  DateTime? now,
+}) {
+  final Map<String, List<BillRead>> buckets = <String, List<BillRead>>{};
+  for (final BillRead b in bills) {
+    final String key = billGroupKey(b);
+    buckets.putIfAbsent(key, () => <BillRead>[]).add(b);
+  }
+
+  final List<BillGroupStats> result = buckets.entries
+      .map(
+        (MapEntry<String, List<BillRead>> e) => computeBillAggregateStats(
+          e.value,
+          key: e.key,
+          label: billGroupDisplayName(e.key, ungroupedLabel),
+          now: now,
+        ),
+      )
+      .toList();
+
+  result.sort((BillGroupStats a, BillGroupStats b) {
+    final int byMonthly = b.monthlyEquivTotal.compareTo(a.monthlyEquivTotal);
+    if (byMonthly != 0) return byMonthly;
+    final int byPeriod = b.periodTotal.compareTo(a.periodTotal);
+    if (byPeriod != 0) return byPeriod;
+    if (a.key == kUngroupedBillKey && b.key != kUngroupedBillKey) return 1;
+    if (b.key == kUngroupedBillKey && a.key != kUngroupedBillKey) return -1;
+    return a.label.toLowerCase().compareTo(b.label.toLowerCase());
+  });
+  return result;
+}
+
 /// Determina el estado de una factura para el período devuelto por la API.
 BillPeriodStatus billPeriodStatus(BillRead bill, {DateTime? now}) {
   final BillProperties attr = bill.attributes;

@@ -54,6 +54,9 @@ class _BillsPageState extends State<BillsPage>
   bool _isSearchOpen = false;
   String _searchQuery = '';
   int _statusFilter = 0; // 0: Todas, 1: Pendientes, 2: Pagadas, 3: Otras
+  String? _selectedGroupKey;
+  bool _showGroupStats = true;
+  BillGroupMetric _groupStatsMetric = BillGroupMetric.monthly;
   late DateTime _selectedMonth;
 
   @override
@@ -681,32 +684,41 @@ class _BillsPageState extends State<BillsPage>
     final CurrencyRead defaultCurrency = context
         .read<FireflyService>()
         .defaultCurrency;
+    final String ungroupedLabel = S.of(context).billsUngrouped;
 
-    // Métricas globales del período sobre facturas activas
-    double paidTotal = 0.0;
-    double pendingTotal = 0.0;
-    double monthlyEquivTotal = 0.0;
-    int paidCount = 0;
-    int pendingCount = 0;
-    int activeCount = 0;
+    final List<BillGroupStats> allGroupStats = computeBillGroupStats(
+      _bills,
+      ungroupedLabel: ungroupedLabel,
+    );
+    final bool hasGroups =
+        allGroupStats.length > 1 ||
+        (allGroupStats.length == 1 &&
+            allGroupStats.first.key != kUngroupedBillKey);
 
-    for (final BillRead b in _bills) {
-      final bool active = b.attributes.active ?? true;
-      if (!active) continue;
-      activeCount++;
-      monthlyEquivTotal += billMonthlyEquivalent(b);
-      final BillPeriodStatus st = billPeriodStatus(b);
-      if (st == BillPeriodStatus.paid) {
-        paidCount++;
-        paidTotal += billPaidAmountInPeriod(b);
-      } else if (st == BillPeriodStatus.dueSoon ||
-          st == BillPeriodStatus.expected) {
-        pendingCount++;
-        pendingTotal += billAverageAmount(b);
-      }
-    }
+    final String? effectiveGroupKey =
+        _selectedGroupKey != null &&
+            allGroupStats.any((BillGroupStats g) => g.key == _selectedGroupKey)
+        ? _selectedGroupKey
+        : null;
+    final String? selectedGroupLabel = effectiveGroupKey != null
+        ? billGroupDisplayName(effectiveGroupKey, ungroupedLabel)
+        : null;
 
-    final List<BillRead> baseFiltered = _applyFiltersAndSort(_bills);
+    final BillGroupStats globalStats = computeBillAggregateStats(_bills);
+    final List<BillRead> scopedBills = effectiveGroupKey == null
+        ? _bills
+        : _bills
+              .where((BillRead b) => billGroupKey(b) == effectiveGroupKey)
+              .toList();
+    final BillGroupStats summaryStats = effectiveGroupKey == null
+        ? globalStats
+        : computeBillAggregateStats(
+            scopedBills,
+            key: effectiveGroupKey,
+            label: selectedGroupLabel ?? '',
+          );
+
+    final List<BillRead> baseFiltered = _applyFiltersAndSort(scopedBills);
     final List<BillRead> pendingList = baseFiltered.where((BillRead b) {
       final BillPeriodStatus s = billPeriodStatus(b);
       return s == BillPeriodStatus.dueSoon || s == BillPeriodStatus.expected;
@@ -733,17 +745,34 @@ class _BillsPageState extends State<BillsPage>
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
         children: <Widget>[
           _buildMonthBar(context),
+          if (hasGroups) ...<Widget>[
+            const SizedBox(height: 8),
+            _buildGroupFilterBar(
+              context,
+              groupStats: allGroupStats,
+              selectedGroupKey: effectiveGroupKey,
+              totalBillsCount: _bills.length,
+            ),
+          ],
           const SizedBox(height: 10),
           _buildSummaryCard(
             context,
             currency: defaultCurrency,
-            paidTotal: paidTotal,
-            pendingTotal: pendingTotal,
-            monthlyEquivTotal: monthlyEquivTotal,
-            paidCount: paidCount,
-            pendingCount: pendingCount,
-            activeCount: activeCount,
+            stats: summaryStats,
+            selectedGroupLabel: selectedGroupLabel,
+            globalMonthlyTotal: globalStats.monthlyEquivTotal,
+            onClearGroup: effectiveGroupKey != null
+                ? () => setState(() => _selectedGroupKey = null)
+                : null,
           ),
+          if (hasGroups && effectiveGroupKey == null) ...<Widget>[
+            const SizedBox(height: 12),
+            _buildGroupStatsCard(
+              context,
+              currency: defaultCurrency,
+              groupStats: allGroupStats,
+            ),
+          ],
           const SizedBox(height: 14),
           if (_isSearchOpen) ...<Widget>[
             TextField(
@@ -818,16 +847,24 @@ class _BillsPageState extends State<BillsPage>
           ),
           const SizedBox(height: 14),
           if (displayed.isEmpty)
-            _buildNoMatchCard(context)
+            _buildNoMatchCard(
+              context,
+              hasGroupFilter: effectiveGroupKey != null,
+            )
           else if (_billsLayout == BillsLayout.grouped)
-            ..._buildGroupedCards(context, displayed, defaultCurrency)
+            ..._buildGroupedCards(
+              context,
+              displayed,
+              defaultCurrency,
+              selectedGroupKey: effectiveGroupKey,
+            )
           else
             ...displayed.map(
               (BillRead b) => _buildBillCard(
                 context,
                 b,
                 defaultCurrency,
-                showGroupSubtitle: true,
+                showGroupSubtitle: effectiveGroupKey == null,
               ),
             ),
         ],
@@ -901,21 +938,379 @@ class _BillsPageState extends State<BillsPage>
     );
   }
 
+  Color _groupColor(BuildContext context, int index, String key) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    if (key == kUngroupedBillKey) {
+      return cs.outline;
+    }
+    final List<Color> palette = <Color>[
+      FtColors.primaryOf(context),
+      FtColors.primaryViolet,
+      FtColors.primaryCyan,
+      FtColors.incomeOf(context),
+      FtColors.warningOf(context),
+      FtColors.coralOf(context),
+      FtColors.transferOf(context),
+      cs.tertiary,
+    ];
+    return palette[index % palette.length];
+  }
+
+  Widget _buildGroupFilterBar(
+    BuildContext context, {
+    required List<BillGroupStats> groupStats,
+    required String? selectedGroupKey,
+    required int totalBillsCount,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: <Widget>[
+          ChoiceChip(
+            selected: selectedGroupKey == null,
+            showCheckmark: false,
+            avatar: Icon(
+              Icons.layers_outlined,
+              size: 16,
+              color: selectedGroupKey == null
+                  ? cs.onSecondaryContainer
+                  : cs.onSurfaceVariant,
+            ),
+            label: Text('Todos ($totalBillsCount)'),
+            onSelected: (_) {
+              if (_selectedGroupKey != null) {
+                setState(() => _selectedGroupKey = null);
+              }
+            },
+          ),
+          for (int i = 0; i < groupStats.length; i++) ...<Widget>[
+            const SizedBox(width: 8),
+            ChoiceChip(
+              selected: selectedGroupKey == groupStats[i].key,
+              showCheckmark: false,
+              avatar: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: _groupColor(context, i, groupStats[i].key),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              label: Text(
+                '${groupStats[i].label} (${groupStats[i].totalCount})',
+              ),
+              onSelected: (bool selected) {
+                setState(() {
+                  _selectedGroupKey = selected ? groupStats[i].key : null;
+                });
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupStatsCard(
+    BuildContext context, {
+    required CurrencyRead currency,
+    required List<BillGroupStats> groupStats,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Map<String, Color> colorByKey = <String, Color>{
+      for (int i = 0; i < groupStats.length; i++)
+        groupStats[i].key: _groupColor(context, i, groupStats[i].key),
+    };
+
+    final List<BillGroupStats> sorted = List<BillGroupStats>.of(groupStats)
+      ..sort((BillGroupStats a, BillGroupStats b) {
+        final int byMetric = b
+            .valueForMetric(_groupStatsMetric)
+            .compareTo(a.valueForMetric(_groupStatsMetric));
+        if (byMetric != 0) return byMetric;
+        return b.monthlyEquivTotal.compareTo(a.monthlyEquivTotal);
+      });
+
+    final double metricTotal = sorted.fold<double>(
+      0.0,
+      (double sum, BillGroupStats g) =>
+          sum + g.valueForMetric(_groupStatsMetric),
+    );
+
+    final String unitSuffix = switch (_groupStatsMetric) {
+      BillGroupMetric.monthly => '/mes',
+      BillGroupMetric.period => '',
+      BillGroupMetric.annual => '/año',
+    };
+
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => setState(() => _showGroupStats = !_showGroupStats),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.pie_chart_outline_rounded,
+                      size: 18,
+                      color: FtColors.primaryOf(context),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Estadísticas por grupo',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${groupStats.length} grupos',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _showGroupStats
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      size: 20,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_showGroupStats) ...<Widget>[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<BillGroupMetric>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  segments: const <ButtonSegment<BillGroupMetric>>[
+                    ButtonSegment<BillGroupMetric>(
+                      value: BillGroupMetric.monthly,
+                      label: Text('Mensual'),
+                    ),
+                    ButtonSegment<BillGroupMetric>(
+                      value: BillGroupMetric.period,
+                      label: Text('Este mes'),
+                    ),
+                    ButtonSegment<BillGroupMetric>(
+                      value: BillGroupMetric.annual,
+                      label: Text('Anual'),
+                    ),
+                  ],
+                  selected: <BillGroupMetric>{_groupStatsMetric},
+                  onSelectionChanged: (Set<BillGroupMetric> s) {
+                    setState(() => _groupStatsMetric = s.first);
+                  },
+                ),
+              ),
+              if (metricTotal > 0) ...<Widget>[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: SizedBox(
+                    height: 9,
+                    child: Row(
+                      children: <Widget>[
+                        for (final BillGroupStats g in sorted)
+                          if (g.valueForMetric(_groupStatsMetric) > 0)
+                            Expanded(
+                              flex: (g.valueForMetric(_groupStatsMetric) * 100)
+                                  .round()
+                                  .clamp(1, 100000000),
+                              child: Container(
+                                color: colorByKey[g.key] ?? cs.primary,
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              for (int i = 0; i < sorted.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: 8),
+                _buildGroupStatRow(
+                  context,
+                  stats: sorted[i],
+                  color: colorByKey[sorted[i].key] ?? cs.primary,
+                  currency: currency,
+                  metricTotal: metricTotal,
+                  unitSuffix: unitSuffix,
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGroupStatRow(
+    BuildContext context, {
+    required BillGroupStats stats,
+    required Color color,
+    required CurrencyRead currency,
+    required double metricTotal,
+    required String unitSuffix,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final double value = stats.valueForMetric(_groupStatsMetric);
+    final double share = metricTotal > 0
+        ? (value / metricTotal).clamp(0.0, 1.0)
+        : 0.0;
+    final int pct = (share * 100).round();
+
+    final String secondary = switch (_groupStatsMetric) {
+      BillGroupMetric.monthly => <String>[
+        '${stats.activeCount} ${stats.activeCount == 1 ? 'activa' : 'activas'}',
+        if (stats.annualEquivTotal > 0)
+          '${currency.fmt(stats.annualEquivTotal, context: context)}/año',
+        if (stats.periodTotal > 0)
+          'Mes: ${currency.fmt(stats.periodTotal, context: context)}',
+      ].join(' · '),
+      BillGroupMetric.period => <String>[
+        'Pagado ${currency.fmt(stats.paidTotal, context: context)} (${stats.paidCount})',
+        'Pend. ${currency.fmt(stats.pendingTotal, context: context)} (${stats.pendingCount})',
+      ].join(' · '),
+      BillGroupMetric.annual => <String>[
+        '${stats.activeCount} ${stats.activeCount == 1 ? 'activa' : 'activas'}',
+        if (stats.monthlyEquivTotal > 0)
+          'Media ${currency.fmt(stats.monthlyEquivTotal, context: context)}/mes',
+      ].join(' · '),
+    };
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => setState(() => _selectedGroupKey = stats.key),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    stats.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (metricTotal > 0) ...<Widget>[
+                  Text(
+                    '$pct%',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  '${currency.fmt(value, context: context)}$unitSuffix',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: cs.onSurfaceVariant,
+                ),
+              ],
+            ),
+            const SizedBox(height: 3),
+            Padding(
+              padding: const EdgeInsets.only(left: 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    secondary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: share,
+                      minHeight: 4,
+                      backgroundColor: cs.surfaceContainerHighest,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSummaryCard(
     BuildContext context, {
     required CurrencyRead currency,
-    required double paidTotal,
-    required double pendingTotal,
-    required double monthlyEquivTotal,
-    required int paidCount,
-    required int pendingCount,
-    required int activeCount,
+    required BillGroupStats stats,
+    String? selectedGroupLabel,
+    double globalMonthlyTotal = 0.0,
+    VoidCallback? onClearGroup,
   }) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final double periodTotal = paidTotal + pendingTotal;
-    final double progress = periodTotal > 0
-        ? (paidTotal / periodTotal).clamp(0.0, 1.0)
-        : 0.0;
+    final double periodTotal = stats.periodTotal;
+    final double progress = stats.progress;
+    final double paidTotal = stats.paidTotal;
+    final double pendingTotal = stats.pendingTotal;
+    final double monthlyEquivTotal = stats.monthlyEquivTotal;
+    final int paidCount = stats.paidCount;
+    final int pendingCount = stats.pendingCount;
+    final int activeCount = stats.activeCount;
+    final int? sharePct = selectedGroupLabel != null && globalMonthlyTotal > 0
+        ? ((monthlyEquivTotal / globalMonthlyTotal) * 100).round().clamp(0, 100)
+        : null;
 
     return Card(
       elevation: 0,
@@ -927,6 +1322,51 @@ class _BillsPageState extends State<BillsPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            if (selectedGroupLabel != null) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.folder_outlined,
+                    size: 16,
+                    color: FtColors.primaryOf(context),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      sharePct != null
+                          ? 'Grupo: $selectedGroupLabel · $sharePct% del total'
+                          : 'Grupo: $selectedGroupLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: FtColors.primaryOf(context),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (onClearGroup != null)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: onClearGroup,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          'Ver todos',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: cs.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
             Row(
               children: <Widget>[
                 Container(
@@ -946,7 +1386,11 @@ class _BillsPageState extends State<BillsPage>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        'Total esperado en el mes',
+                        selectedGroupLabel != null
+                            ? 'Esperado en el mes ($selectedGroupLabel)'
+                            : 'Total esperado en el mes',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(color: cs.onSurfaceVariant),
                       ),
@@ -1104,8 +1548,9 @@ class _BillsPageState extends State<BillsPage>
   List<Widget> _buildGroupedCards(
     BuildContext context,
     List<BillRead> bills,
-    CurrencyRead defaultCurrency,
-  ) {
+    CurrencyRead defaultCurrency, {
+    String? selectedGroupKey,
+  }) {
     final Map<String, List<BillRead>> grouped = <String, List<BillRead>>{};
     final List<BillRead> sortedByGroup = List<BillRead>.of(bills)
       ..sort(
@@ -1115,38 +1560,65 @@ class _BillsPageState extends State<BillsPage>
 
     final String ungroupedLabel = S.of(context).billsUngrouped;
     for (final BillRead bill in sortedByGroup) {
-      final String group =
-          (bill.attributes.objectGroupTitle ?? '').trim().isNotEmpty
-          ? bill.attributes.objectGroupTitle!.trim()
-          : ungroupedLabel;
-      grouped.putIfAbsent(group, () => <BillRead>[]).add(bill);
+      final String key = billGroupKey(bill);
+      grouped.putIfAbsent(key, () => <BillRead>[]).add(bill);
     }
 
     final bool showGroupHeaders =
-        grouped.length > 1 || !grouped.containsKey(ungroupedLabel);
+        selectedGroupKey == null &&
+        (grouped.length > 1 || !grouped.containsKey(kUngroupedBillKey));
     final List<Widget> widgets = <Widget>[];
     for (final MapEntry<String, List<BillRead>> entry in grouped.entries) {
       if (showGroupHeaders) {
+        final String label = billGroupDisplayName(entry.key, ungroupedLabel);
+        final BillGroupStats groupTotals = computeBillAggregateStats(
+          entry.value,
+          key: entry.key,
+          label: label,
+        );
+        final String rightSummary = groupTotals.monthlyEquivTotal > 0
+            ? '${defaultCurrency.fmt(groupTotals.monthlyEquivTotal, context: context)}/mes'
+            : '${entry.value.length}';
         widgets.add(
           Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                Text(
-                  entry.key,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setState(() => _selectedGroupKey = entry.key),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        '$label (${entry.value.length})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      rightSummary,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.filter_alt_outlined,
+                      size: 15,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ],
                 ),
-                Text(
-                  '${entry.value.length}',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         );
@@ -1455,7 +1927,10 @@ class _BillsPageState extends State<BillsPage>
     );
   }
 
-  Widget _buildNoMatchCard(BuildContext context) {
+  Widget _buildNoMatchCard(
+    BuildContext context, {
+    bool hasGroupFilter = false,
+  }) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     return Card(
       elevation: 0,
@@ -1477,12 +1952,20 @@ class _BillsPageState extends State<BillsPage>
             ),
             const SizedBox(height: 6),
             Text(
-              'Prueba cambiando de pestaña, de mes o limpiando la búsqueda.',
+              'Prueba cambiando de pestaña, de grupo, de mes o limpiando la búsqueda.',
               style: Theme.of(
                 context,
               ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
+            if (hasGroupFilter) ...<Widget>[
+              const SizedBox(height: 14),
+              FilledButton.tonalIcon(
+                onPressed: () => setState(() => _selectedGroupKey = null),
+                icon: const Icon(Icons.layers_clear_outlined, size: 18),
+                label: const Text('Mostrar todos los grupos'),
+              ),
+            ],
           ],
         ),
       ),
