@@ -498,6 +498,9 @@ class _BillDetailsState extends State<BillDetails> {
   Future<void> _fetchPage() async {
     if (_pagingState.isLoading) return;
     final int gen = _pagingGeneration;
+    setState(() {
+      _pagingState = _pagingState.copyWith(isLoading: true, error: null);
+    });
 
     try {
       final FireflyIii api = context.read<FireflyService>().api;

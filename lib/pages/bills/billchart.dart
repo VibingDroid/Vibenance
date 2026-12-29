@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -45,6 +46,7 @@ class BillChartState extends State<BillChart> {
     final ColorScheme cs = Theme.of(context).colorScheme;
 
     if (loaded && _values.length >= 2) {
+      final ({double min, double max}) yRange = _computeSafeYRange();
       return Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
         child: SizedBox(
@@ -64,6 +66,8 @@ class BillChartState extends State<BillChart> {
               axisLine: AxisLine(color: cs.outlineVariant),
             ),
             primaryYAxis: NumericAxis(
+              minimum: yRange.min,
+              maximum: yRange.max,
               majorGridLines: MajorGridLines(
                 color: cs.outlineVariant.withValues(alpha: 0.35),
                 dashArray: const <double>[4, 4],
@@ -105,20 +109,54 @@ class BillChartState extends State<BillChart> {
     );
   }
 
+  /// Calcula un rango seguro para el eje Y evitando que diferencias mínimas
+  /// de precisión IEEE-754 (p. ej. al sumar splits de igual total) provoquen
+  /// un bucle infinito al calcular ticks en `NumericAxis`.
+  ({double min, double max}) _computeSafeYRange() {
+    double minVal = double.infinity;
+    double maxVal = double.negativeInfinity;
+    for (final double v in _values.values) {
+      if (!v.isFinite) continue;
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+    }
+    if (!minVal.isFinite || !maxVal.isFinite) {
+      return (min: 0.0, max: 10.0);
+    }
+    final double span = maxVal - minVal;
+    final double pad = span < 1.0
+        ? math.max(maxVal.abs() * 0.15, 1.0)
+        : span * 0.15;
+    final double yMin = math.max(0.0, (minVal - pad).floorToDouble());
+    double yMax = (maxVal + pad).ceilToDouble();
+    if (yMax <= yMin) {
+      yMax = yMin + 1.0;
+    }
+    return (min: yMin, max: yMax);
+  }
+
   void addTransactions(List<TransactionRead> transactions) {
     if (!mounted) return;
+    final int decimals = (widget.currency?.attributes.decimalPlaces ?? 2).clamp(
+      0,
+      6,
+    );
+    final double factor = math.pow(10, decimals).toDouble();
     setState(() {
       for (final TransactionRead transaction in transactions.reversed) {
         for (final TransactionSplit split
             in transaction.attributes.transactions) {
           if (split.billId == widget.billId) {
+            final DateTime localDate = split.date.toLocal();
             final DateTime day = DateTime(
-              split.date.year,
-              split.date.month,
-              split.date.day,
+              localDate.year,
+              localDate.month,
+              localDate.day,
             );
             final double prev = _values[day] ?? 0;
-            _values[day] = prev + (double.tryParse(split.amount) ?? 0).abs();
+            final double raw =
+                prev + (double.tryParse(split.amount) ?? 0).abs();
+            _values[day] = (raw * factor).roundToDouble() / factor;
           }
         }
       }
