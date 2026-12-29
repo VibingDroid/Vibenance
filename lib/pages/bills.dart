@@ -16,6 +16,7 @@ import 'package:vibenance/offline_cache.dart';
 import 'package:vibenance/pages/bills/addedit.dart';
 import 'package:vibenance/pages/bills/bill_helpers.dart';
 import 'package:vibenance/pages/bills/billdetails.dart';
+import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
@@ -33,10 +34,10 @@ class BillsPage extends StatefulWidget {
   final bool standalone;
 
   @override
-  State<BillsPage> createState() => _BillsPageState();
+  State<BillsPage> createState() => BillsPageState();
 }
 
-class _BillsPageState extends State<BillsPage>
+class BillsPageState extends State<BillsPage>
     with AutomaticKeepAliveClientMixin {
   final Logger log = Logger('Pages.Bills');
 
@@ -163,11 +164,19 @@ class _BillsPageState extends State<BillsPage>
 
   void _updateNavElements() {
     if (!mounted || widget.standalone) return;
+    final List<Widget> actions = _buildAppBarActions();
+    try {
+      final PageActions pageActions = context.read<PageActions>();
+      if (widget.key != null) {
+        pageActions.set(widget.key!, actions);
+        return;
+      }
+    } catch (_) {}
     try {
       final NavPageElements nav = context.read<NavPageElements>();
       nav.appBarTitle = Text(S.of(context).navigationBills);
       nav.appBarBottom = null;
-      nav.appBarActions = _buildAppBarActions();
+      nav.appBarActions = actions;
       nav.fab = FloatingActionButton(
         heroTag: 'bills_add_fab',
         tooltip: 'Nueva factura',
@@ -266,6 +275,8 @@ class _BillsPageState extends State<BillsPage>
     _restoreCacheSync();
     _fetchBills(isRefresh: true);
   }
+
+  Future<void> openCreateDialog() => _openCreateDialog();
 
   Future<void> _openCreateDialog() async {
     final BillRead? created = await showDialog<BillRead>(

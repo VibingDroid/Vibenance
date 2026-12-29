@@ -642,14 +642,6 @@ class _HomeSummaryState extends State<HomeSummary>
                 expense: data.expense,
                 history: data.history,
               ),
-              if (isRecapSeasonActive()) ...<Widget>[
-                const SizedBox(height: 12),
-                _RecapBannerCard(
-                  year: recapTargetYear(),
-                  onTap: () =>
-                      FinancialRecapPage.open(context, year: recapTargetYear()),
-                ),
-              ],
               const SizedBox(height: 16),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
@@ -883,12 +875,18 @@ class _HomeSummaryState extends State<HomeSummary>
                       ),
                       TextButton(
                         onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (BuildContext context) =>
-                                  const BillsPage(standalone: true),
-                            ),
-                          );
+                          final HomePageState? homeState = context
+                              .findAncestorStateOfType<HomePageState>();
+                          if (homeState != null) {
+                            homeState.openBills();
+                          } else {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (BuildContext context) =>
+                                    const BillsPage(standalone: true),
+                              ),
+                            );
+                          }
                         },
                         child: const Text('Ver todas'),
                       ),
@@ -1427,91 +1425,5 @@ class _SparklineBackgroundPainter extends CustomPainter {
       }
     }
     return false;
-  }
-}
-
-/// Tarjeta compacta de acceso al Recap financiero anual en formato Stories.
-class _RecapBannerCard extends StatelessWidget {
-  const _RecapBannerCard({required this.year, required this.onTap});
-
-  final int year;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FtTheme.radius),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        child: Ink(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[
-                Color(0xFF065A6E),
-                Color(0xFF2B52D9),
-                Color(0xFF6B21D9),
-              ],
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: FtColors.primaryCyan.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: FtColors.primaryCyan.withValues(alpha: 0.45),
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.auto_awesome_rounded,
-                    color: Color(0xFF67E8F9),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        'Tu Recap financiero $year',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Ahorro, podio de gastos y curiosidades en stories',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.78),
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: Colors.white.withValues(alpha: 0.85),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

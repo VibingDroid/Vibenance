@@ -7,11 +7,12 @@ import 'package:vibenance/app.dart' show navigatorKey;
 import 'package:vibenance/auth.dart';
 import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/layout.dart';
+import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/pages/accounts.dart';
 import 'package:vibenance/pages/ai_categorizer.dart';
-import 'package:vibenance/pages/bills.dart';
 import 'package:vibenance/pages/categories.dart';
 import 'package:vibenance/pages/home.dart';
+import 'package:vibenance/pages/home/budgets.dart';
 import 'package:vibenance/pages/piggybanks.dart';
 import 'package:vibenance/pages/recap.dart';
 import 'package:vibenance/pages/settings.dart';
@@ -103,6 +104,23 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
   int _categorizerReloadSeed = 0;
   NavPageElements? _navElements;
   late List<NavDestination> navDestinations;
+  final GlobalKey<HomePageState> _homeKey = GlobalKey<HomePageState>();
+  BudgetRead? _pendingBudgetFilter;
+
+  void _openTransactionsForBudget(BudgetRead budget) {
+    if (screenIndex == 0 && _homeKey.currentState != null) {
+      _homeKey.currentState!.openTransactionsForBudget(budget);
+      return;
+    }
+    _pendingBudgetFilter = budget;
+    _navElements?.appBarActions = null;
+    _navElements?.appBarBottom = null;
+    _navElements?.fab = null;
+    _navElements?.appBarTitle = const Text("Movimientos");
+    setState(() {
+      screenIndex = 0;
+    });
+  }
 
   @override
   void initState() {
@@ -185,7 +203,11 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
     final List<NavDestination> destinations = <NavDestination>[
       NavDestination(
         S.of(context).navigationMain,
-        const HomePage(),
+        HomePage(
+          key: _homeKey,
+          initialBudgetFilter: _pendingBudgetFilter,
+          onConsumedBudgetFilter: () => _pendingBudgetFilter = null,
+        ),
         const Icon(Icons.dashboard_outlined),
         const Icon(Icons.dashboard),
       ),
@@ -194,6 +216,15 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
         const AccountsPage(),
         const Icon(Icons.account_balance_outlined),
         const Icon(Icons.account_balance),
+      ),
+      NavDestination(
+        "Presupuestos",
+        HomeBudgets(
+          key: const Key("HomeBudgets"),
+          onOpenBudgetTransactions: _openTransactionsForBudget,
+        ),
+        const Icon(Icons.donut_small_outlined),
+        const Icon(Icons.donut_small),
       ),
       NavDestination(
         S.of(context).navigationCategories,
@@ -206,12 +237,6 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
         const PiggyBanksPage(),
         const Icon(Icons.savings_outlined),
         const Icon(Icons.savings),
-      ),
-      NavDestination(
-        S.of(context).navigationBills,
-        const BillsPage(),
-        const Icon(Icons.event_repeat_outlined),
-        const Icon(Icons.event_repeat),
       ),
       if (aiEnabled)
         NavDestination(

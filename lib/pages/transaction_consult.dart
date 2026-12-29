@@ -7,6 +7,7 @@ import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/pages/bills/addedit.dart';
 import 'package:vibenance/pages/bills/bill_helpers.dart';
+import 'package:vibenance/pages/bills/billdetails.dart';
 import 'package:vibenance/pages/transaction.dart';
 import 'package:vibenance/pages/transaction/bill_select.dart';
 import 'package:vibenance/pages/transaction/budget_select.dart';
@@ -225,6 +226,81 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
     }
   }
 
+  Future<void> _selectOrCreateBill(TransactionSplit t) async {
+    final String suggestedName = (t.destinationName?.trim().isNotEmpty ?? false)
+        ? t.destinationName!.trim()
+        : t.description.trim();
+    final double? parsedAmt = double.tryParse(t.amount)?.abs();
+    final BillInitialDraft? draft = t.type == TransactionTypeProperty.withdrawal
+        ? BillInitialDraft(
+            name: suggestedName,
+            amount: (parsedAmt != null && parsedAmt > 0) ? parsedAmt : null,
+            date: t.date.toLocal(),
+            currencyId: t.currencyId,
+            currencyCode: t.currencyCode,
+            ruleMatchText: suggestedName,
+            enableAutoRule: true,
+          )
+        : null;
+    final BillSelectResult? result = await BillSelectPage.show(
+      context,
+      selectedBillId: t.billId,
+      selectedBillName: t.billName,
+      createDraft: draft,
+    );
+    if (result == null) return;
+    final String currentId = (t.billId?.isNotEmpty ?? false) ? t.billId! : '0';
+    final String nextId = result.bill?.id ?? '0';
+    if (nextId != currentId) {
+      await _updateBill(result.bill);
+    }
+  }
+
+  Future<void> _openLinkedBill(String billId) async {
+    setState(() => _isUpdating = true);
+    try {
+      final FireflyIii api = context.read<FireflyService>().api;
+      final DateTime now = DateTime.now();
+      final DateFormat fmt = DateFormat('yyyy-MM-dd', 'en_US');
+      final DateTime start = DateTime(now.year, now.month, 1);
+      final DateTime end = DateTime(now.year, now.month + 1, 0);
+      final Response<BillSingle> resp = await api.v1BillsIdGet(
+        id: billId,
+        start: fmt.format(start),
+        end: fmt.format(end),
+      );
+      if (!mounted) return;
+      setState(() => _isUpdating = false);
+      if (!resp.isSuccessful || resp.body == null) {
+        final String detail = formatFireflyValidationError(
+          resp.error?.toString() ?? '',
+          'No se pudo abrir la factura (${resp.statusCode})',
+        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(detail)));
+        return;
+      }
+      final bool? changed = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute<bool>(
+          builder: (BuildContext ctx) => BillDetails(bill: resp.body!.data),
+        ),
+      );
+      if ((changed ?? false) && mounted) {
+        _hasBeenUpdated = true;
+        await _reloadTransaction();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isUpdating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo abrir la factura: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _reloadTransaction() async {
     setState(() {
       _isUpdating = true;
@@ -395,29 +471,28 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
             ),
           ),
           if (splitShowBudget) ...<Widget>[
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.pie_chart_outline,
-                    size: 16,
-                    color: Theme.of(context).colorScheme.secondary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      splitHasBudget
-                          ? splitBudget
-                          : S.of(context).generalUnknown,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.secondary,
-                      ),
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.pie_chart_outline,
+                  size: 13,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    splitHasBudget
+                        ? 'Presupuesto: $splitBudget'
+                        : 'Sin presupuesto',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ],
           if (split.notes != null && split.notes!.isNotEmpty) ...<Widget>[
@@ -533,6 +608,12 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
     final bool hasBudget = budget.isNotEmpty;
     final bool showBudget =
         hasBudget || t.type == TransactionTypeProperty.withdrawal;
+    final bool hasBill =
+        ((t.billId?.isNotEmpty ?? false) && t.billId != '0') ||
+        (t.billName?.isNotEmpty ?? false);
+    final bool canOpenBill = (t.billId?.isNotEmpty ?? false) && t.billId != '0';
+    final double dateFontSize =
+        Theme.of(context).textTheme.bodyLarge?.fontSize ?? 16.0;
 
     Widget bodyContent = Column(
       children: <Widget>[
@@ -562,9 +643,10 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                 // Title
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    fontSize: dateFontSize + 1.0,
                     color: Theme.of(context).colorScheme.onSurface,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
 
@@ -680,16 +762,53 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                           ),
                           const SizedBox(width: 16),
                           Expanded(
-                            child: Text(
-                              hasCategory
-                                  ? category
-                                  : S.of(context).generalUnknown,
-                              style: Theme.of(context).textTheme.bodyLarge
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurface,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  hasCategory
+                                      ? category
+                                      : S.of(context).generalUnknown,
+                                  style: Theme.of(context).textTheme.bodyLarge
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurface,
+                                      ),
+                                ),
+                                if (showBudget) ...<Widget>[
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        Icons.pie_chart_outline,
+                                        size: 13,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          hasBudget
+                                              ? 'Presupuesto: $budget'
+                                              : 'Sin presupuesto',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: Theme.of(
+                                                  context,
+                                                ).colorScheme.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
+                                ],
+                              ],
                             ),
                           ),
                           Icon(
@@ -702,89 +821,17 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                   ),
                   const Divider(height: 1),
 
-                  // Budget (read-only, synced with category)
-                  if (showBudget) ...<Widget>[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16.0),
-                      child: Row(
-                        children: <Widget>[
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.secondary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(
-                              Icons.pie_chart_outline,
-                              color: Theme.of(context).colorScheme.secondary,
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Text(
-                              hasBudget ? budget : S.of(context).generalUnknown,
-                              style: Theme.of(context).textTheme.bodyLarge
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1),
-                  ],
-
                   // Factura / Suscripción (Bill)
                   if (t.type == TransactionTypeProperty.withdrawal ||
-                      (t.billName?.isNotEmpty ?? false)) ...<Widget>[
+                      hasBill) ...<Widget>[
                     InkWell(
                       onTap: _isUpdating
                           ? null
                           : () async {
-                              final String suggestedName =
-                                  (t.destinationName?.trim().isNotEmpty ??
-                                      false)
-                                  ? t.destinationName!.trim()
-                                  : t.description.trim();
-                              final double? parsedAmt = double.tryParse(
-                                t.amount,
-                              )?.abs();
-                              final BillInitialDraft? draft =
-                                  t.type == TransactionTypeProperty.withdrawal
-                                  ? BillInitialDraft(
-                                      name: suggestedName,
-                                      amount:
-                                          (parsedAmt != null && parsedAmt > 0)
-                                          ? parsedAmt
-                                          : null,
-                                      date: t.date.toLocal(),
-                                      currencyId: t.currencyId,
-                                      currencyCode: t.currencyCode,
-                                      ruleMatchText: suggestedName,
-                                      enableAutoRule: true,
-                                    )
-                                  : null;
-                              final BillSelectResult? result =
-                                  await BillSelectPage.show(
-                                    context,
-                                    selectedBillId: t.billId,
-                                    selectedBillName: t.billName,
-                                    createDraft: draft,
-                                  );
-                              if (result == null) return;
-                              final String currentId =
-                                  (t.billId?.isNotEmpty ?? false)
-                                  ? t.billId!
-                                  : '0';
-                              final String nextId = result.bill?.id ?? '0';
-                              if (nextId != currentId) {
-                                await _updateBill(result.bill);
+                              if (canOpenBill) {
+                                await _openLinkedBill(t.billId!);
+                              } else {
+                                await _selectOrCreateBill(t);
                               }
                             },
                       child: Padding(
@@ -813,11 +860,12 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                                   Text(
                                     (t.billName?.isNotEmpty ?? false)
                                         ? t.billName!
-                                        : 'Sin factura vinculada',
+                                        : (hasBill
+                                              ? 'Factura #${t.billId}'
+                                              : 'Sin factura vinculada'),
                                     style: Theme.of(context).textTheme.bodyLarge
                                         ?.copyWith(
-                                          color:
-                                              (t.billName?.isNotEmpty ?? false)
+                                          color: hasBill
                                               ? Theme.of(
                                                   context,
                                                 ).colorScheme.onSurface
@@ -827,8 +875,8 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                                         ),
                                   ),
                                   Text(
-                                    (t.billName?.isNotEmpty ?? false)
-                                        ? 'Factura · toca para cambiar o desvincular'
+                                    canOpenBill
+                                        ? 'Factura · toca para ver detalle'
                                         : 'Toca para vincular o crear factura',
                                     style: Theme.of(context).textTheme.bodySmall
                                         ?.copyWith(
@@ -840,6 +888,18 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                                 ],
                               ),
                             ),
+                            if (canOpenBill)
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                tooltip: 'Cambiar o desvincular factura',
+                                visualDensity: VisualDensity.compact,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                                onPressed: _isUpdating
+                                    ? null
+                                    : () => _selectOrCreateBill(t),
+                              ),
                             Icon(
                               Icons.chevron_right,
                               color: Theme.of(context).colorScheme.primary,

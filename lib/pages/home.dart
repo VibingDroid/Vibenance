@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+import 'package:vibenance/pages/bills.dart';
 import 'package:vibenance/pages/home/analysis.dart';
-import 'package:vibenance/pages/home/budgets.dart';
 import 'package:vibenance/pages/home/evolution.dart';
 import 'package:vibenance/pages/home/summary.dart';
 import 'package:vibenance/pages/home/transactions.dart';
@@ -30,7 +30,14 @@ class PageActions extends ChangeNotifier {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({
+    super.key,
+    this.initialBudgetFilter,
+    this.onConsumedBudgetFilter,
+  });
+
+  final BudgetRead? initialBudgetFilter;
+  final VoidCallback? onConsumedBudgetFilter;
 
   @override
   State<HomePage> createState() => HomePageState();
@@ -47,6 +54,7 @@ class HomePageState extends State<HomePage>
 
   final GlobalKey<HomeTransactionsState> _transactionsKey =
       GlobalKey<HomeTransactionsState>();
+  final GlobalKey<BillsPageState> _billsKey = GlobalKey<BillsPageState>();
   AccountRead? pendingAccountFilter;
   BudgetRead? pendingBudgetFilter;
   ({int segment, DateTime start, DateTime end})? pendingTypeFilter;
@@ -54,9 +62,9 @@ class HomePageState extends State<HomePage>
   static const List<String> _sectionTitles = <String>[
     "Inicio",
     "Movimientos",
-    "Presupuestos",
     "Análisis",
     "Evolución",
+    "Facturas",
   ];
 
   late final List<Widget> tabPages;
@@ -68,12 +76,9 @@ class HomePageState extends State<HomePage>
     tabPages = <Widget>[
       const HomeSummary(key: Key("HomeSummary")),
       HomeTransactions(key: _transactionsKey),
-      HomeBudgets(
-        key: const Key("HomeBudgets"),
-        onOpenBudgetTransactions: openTransactionsForBudget,
-      ),
       const HomeAnalysis(key: Key("HomeAnalysis")),
       const HomeEvolution(key: Key("HomeEvolution")),
+      BillsPage(key: _billsKey),
     ];
 
     _tabController = TabController(vsync: this, length: 5);
@@ -88,6 +93,11 @@ class HomePageState extends State<HomePage>
         setState(() {
           _newTransactionFab = NewTransactionFab(context: context);
         });
+        if (widget.initialBudgetFilter != null) {
+          final BudgetRead budget = widget.initialBudgetFilter!;
+          widget.onConsumedBudgetFilter?.call();
+          openTransactionsForBudget(budget);
+        }
       }
     });
 
@@ -138,6 +148,8 @@ class HomePageState extends State<HomePage>
     _onSelectTab(1);
   }
 
+  void openBills() => _onSelectTab(4);
+
   @override
   void dispose() {
     _tabController.removeListener(_handleTabChange);
@@ -178,9 +190,17 @@ class HomePageState extends State<HomePage>
         },
         child: Scaffold(
           backgroundColor: Colors.transparent,
-          floatingActionButton: (_tabController.index < 2)
+          floatingActionButton: _tabController.index < 2
               ? _newTransactionFab
-              : null,
+              : (_tabController.index == 4
+                    ? FloatingActionButton(
+                        heroTag: 'bills_add_fab',
+                        tooltip: 'Nueva factura',
+                        onPressed: () =>
+                            _billsKey.currentState?.openCreateDialog(),
+                        child: const Icon(Icons.add),
+                      )
+                    : null),
           body: TabBarView(
             controller: _tabController,
             physics: const NeverScrollableScrollPhysics(),
@@ -201,11 +221,6 @@ class HomePageState extends State<HomePage>
                 label: "Movimientos",
               ),
               NavigationDestination(
-                icon: Icon(Icons.donut_small_outlined),
-                selectedIcon: Icon(Icons.donut_small),
-                label: "Presupuestos",
-              ),
-              NavigationDestination(
                 icon: Icon(Icons.bar_chart_outlined),
                 selectedIcon: Icon(Icons.bar_chart),
                 label: "Análisis",
@@ -214,6 +229,11 @@ class HomePageState extends State<HomePage>
                 icon: Icon(Icons.insights_outlined),
                 selectedIcon: Icon(Icons.insights),
                 label: "Evolución",
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.event_repeat_outlined),
+                selectedIcon: Icon(Icons.event_repeat),
+                label: "Facturas",
               ),
             ],
           ),

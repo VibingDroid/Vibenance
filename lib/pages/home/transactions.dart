@@ -1392,8 +1392,17 @@ class HomeTransactionsState extends State<HomeTransactions>
     String sourceName = "";
     String destinationName = "";
     List<String> tags = <String>[];
+    bool hasBill = false;
+    String billName = "";
     late bool reconciled;
     for (TransactionSplit trans in transactions) {
+      if (((trans.billId?.isNotEmpty ?? false) && trans.billId != "0") ||
+          (trans.billName?.isNotEmpty ?? false)) {
+        hasBill = true;
+        if (billName.isEmpty && (trans.billName?.isNotEmpty ?? false)) {
+          billName = trans.billName!;
+        }
+      }
       if (trans.categoryName?.isNotEmpty ?? false) {
         categories.add(trans.categoryName!);
         if (category.isEmpty) {
@@ -1677,11 +1686,50 @@ class HomeTransactionsState extends State<HomeTransactions>
                   final IconData icon = hasCategory
                       ? CategoryIcon.forName(category)
                       : transactions.first.type.icon;
-                  return CategoryIconWidget(
-                    icon: icon,
-                    color: tint,
-                    size: 24,
-                    padding: 10,
+                  if (!hasBill) {
+                    return CategoryIconWidget(
+                      icon: icon,
+                      color: tint,
+                      size: 24,
+                      padding: 10,
+                    );
+                  }
+                  final ColorScheme cs = Theme.of(context).colorScheme;
+                  return SizedBox(
+                    width: 44,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        CategoryIconWidget(
+                          icon: icon,
+                          color: tint,
+                          size: 22,
+                          padding: 8,
+                        ),
+                        const SizedBox(height: 2),
+                        Tooltip(
+                          message: billName.isNotEmpty
+                              ? 'Factura: $billName'
+                              : 'Factura vinculada',
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Icon(
+                              Icons.event_repeat_rounded,
+                              size: 11,
+                              color: cs.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),

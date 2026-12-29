@@ -7,6 +7,7 @@ import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/budgets/add_edit_budget_dialog.dart';
+import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/pages/home/budgets/auto_budget_sheet.dart';
 import 'package:vibenance/pages/home/budgets/budget_options_sheet.dart';
 import 'package:vibenance/settings.dart';
@@ -47,13 +48,24 @@ class _HomeBudgetsState extends State<HomeBudgets> {
   }
 
   void _registerAppBarActions() {
-    context.read<PageActions>().set(widget.key!, <Widget>[
+    if (!mounted) return;
+    final List<Widget> actions = <Widget>[
       IconButton(
         icon: const Icon(Icons.add),
         tooltip: 'Nuevo presupuesto',
         onPressed: _openAddBudgetDialog,
       ),
-    ]);
+    ];
+    try {
+      final PageActions pageActions = context.read<PageActions>();
+      if (widget.key != null) {
+        pageActions.set(widget.key!, actions);
+        return;
+      }
+    } catch (_) {}
+    try {
+      context.read<NavPageElements>().appBarActions = actions;
+    } catch (_) {}
   }
 
   Future<void> _fetchBudgets() async {
