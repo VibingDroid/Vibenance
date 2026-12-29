@@ -1,6 +1,6 @@
 {
-  "version": "1.0.14 (build 19)",
-  "versionCode": 193,
-  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.14/vibenance-arm64-v8a.apk",
-  "changelog": "### Fixed\n- **Creación y edición de Huchas (Piggy Banks):** corregido el error de validación al guardar huchas contra Firefly III 6.3+ enviando `transaction_currency_id`/`transaction_currency_code` (resueltos desde la primera cuenta seleccionada), `accounts.*.account_id`, `target_amount` (`0.00` cuando no hay meta), validación `target_date > start_date`, cadenas vacías en `PUT` para notas/grupo y detalle completo del mapa `errors` en el diálogo de error."
+  "version": "1.0.15 (build 20)",
+  "versionCode": 203,
+  "apkUrl": "https://github.com/VibingDroid/Vibenance/releases/download/v1.0.15/vibenance-arm64-v8a.apk",
+  "changelog": "### Added\n- **Facturas y suscripciones (Bills) de Firefly III:** nueva sección en el menú lateral con diseño Material 3 Tonal, selector de mes, tarjeta resumen (*Pagado*, *Pendiente*, barra de progreso y coste mensual/anual equivalente), búsqueda rápida, filtros de estado (*Todas*, *Pendientes*, *Pagadas*, *Otras*), vista agrupada o en lista y caché offline.\n- **Gestión completa (CRUD) y reglas automáticas:** nuevo diálogo `BillAddEditDialog` compatible con Firefly III 6.7+ (importe fijo o rango mínimo–máximo, frecuencia, salto de ciclos, fechas de inicio/fin/renovación, grupos con chips, notas y pausa rápida), creación opcional de regla automática al crear una factura y gestión/ejecución retroactiva de reglas vinculadas desde el detalle.\n- **Detalle renovado, resumen en Inicio y vinculación en movimientos:** ficha `BillDetails` rediseñada con gráfica de evolución de pagos, tarjeta compacta *Facturas del mes* en Inicio y acceso directo para consultar o cambiar la factura vinculada desde el detalle de cada movimiento."
 }
