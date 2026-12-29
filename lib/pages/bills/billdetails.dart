@@ -241,19 +241,189 @@ class _BillDetailsState extends State<BillDetails> {
     }
   }
 
-  Future<void> _openCreateRuleDialog() async {
-    final RuleRead? created = await showDialog<RuleRead>(
+  Future<void> _openRuleDialog({RuleRead? rule}) async {
+    final BillRuleDialogResult? result = await showDialog<BillRuleDialogResult>(
       context: context,
-      builder: (BuildContext ctx) => BillRuleCreateDialog(bill: _bill),
+      builder: (BuildContext ctx) => BillRuleDialog(bill: _bill, rule: rule),
     );
-    if (created != null && mounted) {
+    if (result == null || !mounted) return;
+    if (result.deleted) {
       _changed = true;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Regla "${created.attributes.title}" creada')),
+        SnackBar(
+          content: Text('Regla "${rule?.attributes.title ?? ''}" eliminada'),
+        ),
+      );
+      await _fetchRules();
+      return;
+    }
+    final RuleRead? saved = result.rule;
+    if (saved != null) {
+      _changed = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            rule == null
+                ? 'Regla "${saved.attributes.title}" creada'
+                : 'Regla "${saved.attributes.title}" actualizada',
+          ),
+        ),
       );
       await _fetchRules();
       await _reloadBill();
       _resetTransactions();
+    }
+  }
+
+  Future<void> _toggleRuleActive(RuleRead rule) async {
+    if (_busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      final FireflyService service = context.read<FireflyService>();
+      final AuthUser? user = service.user;
+      if (user == null) return;
+      final Rule attr = rule.attributes;
+      final bool newActive = !(attr.active ?? true);
+      final Map<String, dynamic> payload = buildRuleApiPayload(
+        title: attr.title,
+        ruleGroupId: attr.ruleGroupId,
+        strict: attr.strict ?? true,
+        active: newActive,
+        description: attr.description,
+        triggerEvent: attr.trigger.value ?? 'store-journal',
+        stopProcessing: attr.stopProcessing ?? false,
+        triggers: <Map<String, dynamic>>[
+          for (final RuleTrigger t in attr.triggers)
+            <String, dynamic>{
+              'type': t.type.value ?? 'description_contains',
+              'value': t.value,
+              'active': t.active ?? true,
+              'prohibited': t.prohibited ?? false,
+              'stop_processing': t.stopProcessing ?? false,
+            },
+        ],
+        actions: <Map<String, dynamic>>[
+          for (final RuleAction a in attr.actions)
+            <String, dynamic>{
+              'type': a.type.value ?? 'link_to_bill',
+              'value': a.value ?? _bill.attributes.name ?? '',
+              'active': a.active ?? true,
+              'stop_processing': a.stopProcessing ?? false,
+            },
+        ],
+      );
+      final Uri uri = user.host.replace(
+        pathSegments: <String>[
+          ...user.host.pathSegments,
+          'v1',
+          'rules',
+          rule.id,
+        ],
+      );
+      final http.Client client = httpClient;
+      final http.Response resp;
+      try {
+        resp = await client.put(
+          uri,
+          headers: user.headers(),
+          body: json.encode(payload),
+        );
+      } finally {
+        client.close();
+      }
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        _changed = true;
+        await _fetchRules();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                newActive
+                    ? 'Regla "${attr.title}" activada'
+                    : 'Regla "${attr.title}" pausada',
+              ),
+            ),
+          );
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              formatFireflyValidationError(
+                resp.body,
+                S.of(context).errorUnknown,
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al actualizar regla: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyAction = false);
+      }
+    }
+  }
+
+  Future<void> _deleteRule(RuleRead rule) async {
+    if (_busyAction) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        icon: const Icon(Icons.delete_outline),
+        title: const Text('Eliminar regla'),
+        content: Text(
+          '¿Seguro que quieres eliminar "${rule.attributes.title}"? '
+          'Los movimientos ya vinculados a esta factura no se modificarán.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busyAction = true);
+    try {
+      final FireflyIii api = context.read<FireflyService>().api;
+      final Response<dynamic> resp = await api.v1RulesIdDelete(id: rule.id);
+      if (resp.isSuccessful && mounted) {
+        _changed = true;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Regla "${rule.attributes.title}" eliminada')),
+        );
+        await _fetchRules();
+      } else if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(S.of(context).errorUnknown)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error al eliminar regla: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyAction = false);
+      }
     }
   }
 
@@ -828,7 +998,7 @@ class _BillDetailsState extends State<BillDetails> {
                   ),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: _openCreateRuleDialog,
+                  onPressed: () => _openRuleDialog(),
                   icon: const Icon(Icons.add, size: 16),
                   label: const Text('Crear'),
                   style: FilledButton.styleFrom(
@@ -869,14 +1039,19 @@ class _BillDetailsState extends State<BillDetails> {
   Widget _buildRuleTile(BuildContext context, RuleRead rule) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool active = rule.attributes.active ?? true;
-    final String triggersSummary = rule.attributes.triggers
-        .map((RuleTrigger t) => t.value)
-        .where((String v) => v.isNotEmpty)
-        .join(' · ');
+    final bool strict = rule.attributes.strict ?? true;
+    final String triggersSummary = ruleTriggersSummary(rule);
+    final String modeLabel = strict ? 'Todas (Y)' : 'Cualquiera (O)';
+    final String subtitleText = <String>[
+      if (!active) 'Pausada',
+      modeLabel,
+      if (triggersSummary.isNotEmpty) triggersSummary,
+    ].join(' · ');
 
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
+      onTap: _busyAction ? null : () => _openRuleDialog(rule: rule),
       leading: Icon(
         active ? Icons.bolt_rounded : Icons.pause_circle_outline,
         size: 20,
@@ -891,20 +1066,92 @@ class _BillDetailsState extends State<BillDetails> {
           color: active ? cs.onSurface : cs.outline,
         ),
       ),
-      subtitle: triggersSummary.isNotEmpty
-          ? Text(
-              triggersSummary,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-            )
-          : null,
-      trailing: IconButton(
-        tooltip: 'Aplicar sobre el último año',
-        onPressed: _busyAction ? null : () => _triggerRule(rule),
-        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+      subtitle: Text(
+        subtitleText,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          IconButton(
+            tooltip: 'Aplicar sobre el último año',
+            visualDensity: VisualDensity.compact,
+            onPressed: _busyAction ? null : () => _triggerRule(rule),
+            icon: const Icon(Icons.play_arrow_rounded, size: 20),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Opciones de regla',
+            enabled: !_busyAction,
+            icon: const Icon(Icons.more_vert, size: 19),
+            onSelected: (String value) {
+              switch (value) {
+                case 'edit':
+                  _openRuleDialog(rule: rule);
+                case 'toggle':
+                  _toggleRuleActive(rule);
+                case 'trigger':
+                  _triggerRule(rule);
+                case 'delete':
+                  _deleteRule(rule);
+              }
+            },
+            itemBuilder: (BuildContext ctx) => <PopupMenuEntry<String>>[
+              const PopupMenuItem<String>(
+                value: 'edit',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.edit_outlined, size: 18),
+                  title: Text('Editar'),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'toggle',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    active
+                        ? Icons.pause_circle_outline
+                        : Icons.play_circle_outline,
+                    size: 18,
+                  ),
+                  title: Text(active ? 'Pausar' : 'Activar'),
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'trigger',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.bolt_outlined, size: 18),
+                  title: Text('Aplicar último año'),
+                ),
+              ),
+              const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                value: 'delete',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.delete_outline,
+                    size: 18,
+                    color: Theme.of(ctx).colorScheme.error,
+                  ),
+                  title: Text(
+                    'Eliminar',
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

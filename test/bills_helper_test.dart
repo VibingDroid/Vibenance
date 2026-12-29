@@ -252,4 +252,90 @@ void main() {
       },
     );
   });
+
+  group('Rule helpers', () {
+    test('normalizeRuleTriggerValue converts decimal commas on amounts', () {
+      expect(
+        normalizeRuleTriggerValue(RuleTriggerKeyword.amountMore, ' 12,50 '),
+        '12.50',
+      );
+      expect(
+        normalizeRuleTriggerValue(
+          RuleTriggerKeyword.descriptionContains,
+          ' Netflix, Inc. ',
+        ),
+        'Netflix, Inc.',
+      );
+    });
+
+    test('ruleTriggersSummary formats active and negated triggers', () {
+      const RuleRead rule = RuleRead(
+        id: '10',
+        type: 'rules',
+        links: ObjectLink(),
+        attributes: Rule(
+          title: 'Factura: Netflix',
+          ruleGroupId: '1',
+          trigger: RuleTriggerType.storeJournal,
+          strict: false,
+          active: true,
+          triggers: <RuleTrigger>[
+            RuleTrigger(
+              type: RuleTriggerKeyword.descriptionContains,
+              value: 'NETFLIX',
+              active: true,
+            ),
+            RuleTrigger(
+              type: RuleTriggerKeyword.toAccountContains,
+              value: 'REFUND',
+              prohibited: true,
+              active: true,
+            ),
+            RuleTrigger(
+              type: RuleTriggerKeyword.notesContains,
+              value: 'ignored',
+              active: false,
+            ),
+          ],
+          actions: <RuleAction>[],
+        ),
+      );
+      expect(
+        ruleTriggersSummary(rule),
+        'Descripción contiene "NETFLIX" · NO Comercio contiene "REFUND"',
+      );
+    });
+
+    test('buildRuleApiPayload produces valid Firefly III payload', () {
+      final Map<String, dynamic> payload = buildRuleApiPayload(
+        title: ' Factura: Luz ',
+        ruleGroupId: '2',
+        strict: true,
+        active: false,
+        description: 'Regla mensual',
+        triggers: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'type': 'description_contains',
+            'value': 'IBERDROLA',
+            'active': true,
+          },
+        ],
+        actions: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'type': 'link_to_bill',
+            'value': 'Luz',
+            'active': true,
+          },
+        ],
+      );
+      expect(payload['title'], 'Factura: Luz');
+      expect(payload['rule_group_id'], '2');
+      expect(payload['strict'], isTrue);
+      expect(payload['active'], isFalse);
+      expect(payload['description'], 'Regla mensual');
+      expect(payload['trigger'], 'store-journal');
+      expect((payload['triggers'] as List<dynamic>).length, 1);
+      expect((payload['actions'] as List<dynamic>).length, 1);
+    });
+  });
 }

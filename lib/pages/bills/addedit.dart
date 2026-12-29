@@ -950,163 +950,426 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
   }
 }
 
-/// Diálogo para crear una regla de vinculación automática para una factura.
-class BillRuleCreateDialog extends StatefulWidget {
-  const BillRuleCreateDialog({super.key, required this.bill});
+/// Resultado devuelto por [BillRuleDialog] al guardar o eliminar una regla.
+class BillRuleDialogResult {
+  const BillRuleDialogResult({this.rule, this.deleted = false});
+
+  const BillRuleDialogResult.deleted() : rule = null, deleted = true;
+
+  final RuleRead? rule;
+  final bool deleted;
+}
+
+class _RuleTriggerDraft {
+  _RuleTriggerDraft({
+    required this.type,
+    String initialValue = '',
+    this.prohibited = false,
+    this.active = true,
+    this.stopProcessing = false,
+  }) : controller = TextEditingController(text: initialValue);
+
+  RuleTriggerKeyword type;
+  final TextEditingController controller;
+  bool prohibited;
+  bool active;
+  bool stopProcessing;
+
+  void dispose() => controller.dispose();
+}
+
+/// Diálogo para crear, editar o eliminar una regla automática vinculada a una factura.
+class BillRuleDialog extends StatefulWidget {
+  const BillRuleDialog({super.key, required this.bill, this.rule});
 
   final BillRead bill;
 
+  /// Si es `null`, crea una regla nueva; si no, edita la existente.
+  final RuleRead? rule;
+
   @override
-  State<BillRuleCreateDialog> createState() => _BillRuleCreateDialogState();
+  State<BillRuleDialog> createState() => _BillRuleDialogState();
 }
 
-class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
-  final Logger log = Logger('Pages.Bills.RuleCreate');
+class _BillRuleDialogState extends State<BillRuleDialog> {
+  static const List<RuleTriggerKeyword> _commonTriggerTypes =
+      <RuleTriggerKeyword>[
+        RuleTriggerKeyword.descriptionContains,
+        RuleTriggerKeyword.descriptionIs,
+        RuleTriggerKeyword.descriptionStarts,
+        RuleTriggerKeyword.descriptionEnds,
+        RuleTriggerKeyword.toAccountContains,
+        RuleTriggerKeyword.toAccountIs,
+        RuleTriggerKeyword.fromAccountContains,
+        RuleTriggerKeyword.fromAccountIs,
+        RuleTriggerKeyword.amountMore,
+        RuleTriggerKeyword.amountLess,
+        RuleTriggerKeyword.amountExactly,
+        RuleTriggerKeyword.notesContains,
+      ];
+
+  final Logger log = Logger('Pages.Bills.RuleDialog');
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
-  late final TextEditingController _matchController;
   late final TextEditingController _titleController;
-  bool _matchDestination = true;
-  bool _matchDescription = true;
-  bool _includeAmountRange = false;
+  final List<_RuleTriggerDraft> _triggers = <_RuleTriggerDraft>[];
+  bool _strict = false;
+  bool _active = true;
   bool _triggerRetroactively = true;
   bool _saving = false;
+
+  bool get _isEditing => widget.rule != null;
 
   @override
   void initState() {
     super.initState();
-    final String name = widget.bill.attributes.name ?? '';
-    _matchController = TextEditingController(text: name);
-    _titleController = TextEditingController(text: 'Factura: $name');
+    final RuleRead? existing = widget.rule;
+    if (existing != null) {
+      final Rule attr = existing.attributes;
+      _titleController = TextEditingController(text: attr.title);
+      _strict = attr.strict ?? true;
+      _active = attr.active ?? true;
+      _triggerRetroactively = false;
+      for (final RuleTrigger t in attr.triggers) {
+        _triggers.add(
+          _RuleTriggerDraft(
+            type: t.type,
+            initialValue: t.value,
+            prohibited: t.prohibited ?? false,
+            active: t.active ?? true,
+            stopProcessing: t.stopProcessing ?? false,
+          ),
+        );
+      }
+    } else {
+      final String name = widget.bill.attributes.name ?? '';
+      _titleController = TextEditingController(text: 'Factura: $name');
+      _strict = false;
+      _active = true;
+      _triggerRetroactively = true;
+      _triggers.addAll(<_RuleTriggerDraft>[
+        _RuleTriggerDraft(
+          type: RuleTriggerKeyword.descriptionContains,
+          initialValue: name,
+        ),
+        _RuleTriggerDraft(
+          type: RuleTriggerKeyword.toAccountContains,
+          initialValue: name,
+        ),
+      ]);
+    }
+    if (_triggers.isEmpty) {
+      _triggers.add(
+        _RuleTriggerDraft(
+          type: RuleTriggerKeyword.descriptionContains,
+          initialValue: widget.bill.attributes.name ?? '',
+        ),
+      );
+    }
   }
 
   @override
   void dispose() {
-    _matchController.dispose();
     _titleController.dispose();
+    for (final _RuleTriggerDraft t in _triggers) {
+      t.dispose();
+    }
     super.dispose();
+  }
+
+  bool get _hasAmountTrigger =>
+      _triggers.any((_RuleTriggerDraft t) => isAmountRuleTrigger(t.type));
+
+  bool get _hasSameTextInDescAndMerchant {
+    String? desc;
+    String? dest;
+    for (final _RuleTriggerDraft t in _triggers) {
+      final String v = t.controller.text.trim().toLowerCase();
+      if (v.isEmpty) continue;
+      if (t.type == RuleTriggerKeyword.descriptionContains) desc = v;
+      if (t.type == RuleTriggerKeyword.toAccountContains) dest = v;
+    }
+    return desc != null && dest != null && desc == dest;
+  }
+
+  void _addTrigger() {
+    final bool hasDesc = _triggers.any(
+      (_RuleTriggerDraft t) =>
+          t.type == RuleTriggerKeyword.descriptionContains ||
+          t.type == RuleTriggerKeyword.descriptionIs,
+    );
+    setState(() {
+      _triggers.add(
+        _RuleTriggerDraft(
+          type: hasDesc
+              ? RuleTriggerKeyword.toAccountContains
+              : RuleTriggerKeyword.descriptionContains,
+        ),
+      );
+    });
+  }
+
+  void _addBillAmountRange() {
+    final double min = billMinAmount(widget.bill);
+    final double max = billMaxAmount(widget.bill);
+    if (min <= 0 && max <= 0) return;
+    setState(() {
+      if (min > 0) {
+        _triggers.add(
+          _RuleTriggerDraft(
+            type: RuleTriggerKeyword.amountMore,
+            initialValue: (min - 0.01)
+                .clamp(0, double.infinity)
+                .toStringAsFixed(2),
+          ),
+        );
+      }
+      if (max > 0) {
+        _triggers.add(
+          _RuleTriggerDraft(
+            type: RuleTriggerKeyword.amountLess,
+            initialValue: (max + 0.01).toStringAsFixed(2),
+          ),
+        );
+      }
+      // Al restringir por importe, el modo estricto (Y) evita emparejar gastos
+      // ajenos solo por importe.
+      _strict = true;
+    });
+  }
+
+  void _removeTrigger(int index) {
+    if (_triggers.length <= 1) return;
+    setState(() {
+      final _RuleTriggerDraft removed = _triggers.removeAt(index);
+      removed.dispose();
+    });
+  }
+
+  Future<void> _deleteRule() async {
+    final RuleRead? existing = widget.rule;
+    if (existing == null || _saving) return;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        icon: const Icon(Icons.delete_outline),
+        title: const Text('Eliminar regla'),
+        content: Text(
+          '¿Seguro que quieres eliminar "${existing.attributes.title}"? '
+          'Los movimientos ya vinculados a esta factura no se modificarán.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _saving = true);
+    try {
+      final FireflyIii api = context.read<FireflyService>().api;
+      final Response<dynamic> resp = await api.v1RulesIdDelete(id: existing.id);
+      if (resp.isSuccessful && mounted) {
+        Navigator.of(context).pop(const BillRuleDialogResult.deleted());
+      } else if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('No se pudo eliminar la regla (${resp.statusCode})'),
+          ),
+        );
+      }
+    } catch (e, stackTrace) {
+      log.severe('Error deleting bill rule', e, stackTrace);
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error al eliminar regla: $e')));
+      }
+    }
   }
 
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    if (!_matchDescription && !_matchDestination) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Activa al menos una condición (descripción o comercio).',
-          ),
-        ),
-      );
-      return;
-    }
+    if (_triggers.isEmpty) return;
 
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
 
     try {
-      final FireflyIii api = context.read<FireflyService>().api;
-      String ruleGroupId = '1';
-      final Response<RuleGroupArray> groupsResp = await api.v1RuleGroupsGet();
-      if (groupsResp.body != null && groupsResp.body!.data.isNotEmpty) {
-        ruleGroupId = groupsResp.body!.data.first.id;
+      final FireflyService service = context.read<FireflyService>();
+      final AuthUser? user = service.user;
+      if (user == null) {
+        throw Exception('No hay sesión activa.');
       }
 
-      final String matchText = _matchController.text.trim();
-      final String billName = widget.bill.attributes.name ?? matchText;
-      final List<RuleTriggerStore> triggers = <RuleTriggerStore>[];
-      if (_matchDescription) {
-        triggers.add(
-          RuleTriggerStore(
-            type: RuleTriggerKeyword.descriptionContains,
-            value: matchText,
-          ),
-        );
-      }
-      if (_matchDestination) {
-        triggers.add(
-          RuleTriggerStore(
-            type: RuleTriggerKeyword.toAccountContains,
-            value: matchText,
-          ),
-        );
-      }
-      if (_includeAmountRange) {
-        final double min = billMinAmount(widget.bill);
-        final double max = billMaxAmount(widget.bill);
-        if (min > 0) {
-          triggers.add(
-            RuleTriggerStore(
-              type: RuleTriggerKeyword.amountMore,
-              value: (min - 0.01).clamp(0, double.infinity).toStringAsFixed(2),
-            ),
-          );
-        }
-        if (max > 0) {
-          triggers.add(
-            RuleTriggerStore(
-              type: RuleTriggerKeyword.amountLess,
-              value: (max + 0.01).toStringAsFixed(2),
-            ),
-          );
+      String ruleGroupId = widget.rule?.attributes.ruleGroupId ?? '1';
+      if (!_isEditing) {
+        final Response<RuleGroupArray> groupsResp = await service.api
+            .v1RuleGroupsGet();
+        if (groupsResp.body != null && groupsResp.body!.data.isNotEmpty) {
+          ruleGroupId = groupsResp.body!.data.first.id;
         }
       }
 
-      // Cuando se restringe por importe, la regla DEBE ser estricta (Y) para no
-      // emparejar cualquier gasto del rango sin que coincida el texto.
-      final bool strict = _includeAmountRange;
-      final Response<RuleSingle> resp = await api.v1RulesPost(
-        body: RuleStore(
-          title: _titleController.text.trim().isNotEmpty
-              ? _titleController.text.trim()
-              : 'Factura: $billName',
-          ruleGroupId: ruleGroupId,
-          trigger: RuleTriggerType.storeJournal,
-          strict: strict,
-          active: true,
-          triggers: triggers,
-          actions: <RuleActionStore>[
-            RuleActionStore(
-              type: RuleActionKeyword.linkToBill,
-              value: billName,
-            ),
-          ],
-        ),
+      final String billName = widget.bill.attributes.name ?? '';
+      final List<Map<String, dynamic>> triggerPayloads = <Map<String, dynamic>>[
+        for (final _RuleTriggerDraft t in _triggers)
+          <String, dynamic>{
+            'type': t.type.value ?? 'description_contains',
+            'value': normalizeRuleTriggerValue(t.type, t.controller.text),
+            'active': t.active,
+            'prohibited': t.prohibited,
+            'stop_processing': t.stopProcessing,
+          },
+      ];
+
+      if (triggerPayloads.every(
+        (Map<String, dynamic> t) => t['active'] != true,
+      )) {
+        triggerPayloads.first['active'] = true;
+      }
+
+      final List<Map<String, dynamic>> actionPayloads =
+          <Map<String, dynamic>>[];
+      if (_isEditing && widget.rule!.attributes.actions.isNotEmpty) {
+        for (final RuleAction a in widget.rule!.attributes.actions) {
+          actionPayloads.add(<String, dynamic>{
+            'type': a.type.value ?? 'link_to_bill',
+            'value': a.value ?? billName,
+            'active': a.active ?? true,
+            'stop_processing': a.stopProcessing ?? false,
+          });
+        }
+      }
+      if (actionPayloads.isEmpty) {
+        actionPayloads.add(<String, dynamic>{
+          'type': 'link_to_bill',
+          'value': billName,
+          'active': true,
+          'stop_processing': false,
+        });
+      }
+
+      final Map<String, dynamic> payload = buildRuleApiPayload(
+        title: _titleController.text.trim().isNotEmpty
+            ? _titleController.text.trim()
+            : 'Factura: $billName',
+        ruleGroupId: ruleGroupId,
+        strict: _strict,
+        active: _active,
+        triggers: triggerPayloads,
+        actions: actionPayloads,
+        description: widget.rule?.attributes.description,
+        triggerEvent: widget.rule?.attributes.trigger.value ?? 'store-journal',
+        stopProcessing: widget.rule?.attributes.stopProcessing ?? false,
       );
 
-      if (!resp.isSuccessful || resp.body == null) {
-        throw Exception(
-          resp.error ?? 'Error creando regla (${resp.statusCode})',
-        );
+      final Uri uri = _isEditing
+          ? user.host.replace(
+              pathSegments: <String>[
+                ...user.host.pathSegments,
+                'v1',
+                'rules',
+                widget.rule!.id,
+              ],
+            )
+          : user.host.replace(
+              pathSegments: <String>[...user.host.pathSegments, 'v1', 'rules'],
+            );
+
+      final http.Client client = httpClient;
+      final http.Response resp;
+      try {
+        resp = _isEditing
+            ? await client.put(
+                uri,
+                headers: user.headers(),
+                body: json.encode(payload),
+              )
+            : await client.post(
+                uri,
+                headers: user.headers(),
+                body: json.encode(payload),
+              );
+      } finally {
+        client.close();
       }
 
-      final RuleRead created = resp.body!.data;
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        final String errorMsg = formatFireflyValidationError(
+          resp.body,
+          mounted ? S.of(context).errorUnknown : 'Error',
+        );
+        if (mounted) {
+          setState(() => _saving = false);
+          await showDialog<void>(
+            context: context,
+            builder: (BuildContext ctx) => AlertDialog(
+              icon: const Icon(Icons.error_outline),
+              title: Text(S.of(ctx).generalError),
+              content: Text(errorMsg),
+              actions: <Widget>[
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(S.of(ctx).generalDismiss),
+                ),
+              ],
+            ),
+          );
+        }
+        return;
+      }
+
+      final RuleSingle parsed = RuleSingle.fromJson(
+        json.decode(resp.body) as Map<String, dynamic>,
+      );
+      final RuleRead saved = parsed.data;
+
       if (_triggerRetroactively) {
         final DateTime now = DateTime.now();
         final DateTime start = DateTime(now.year - 1, now.month, now.day);
         final DateFormat fmt = DateFormat('yyyy-MM-dd', 'en_US');
-        await api.v1RulesIdTriggerPost(
-          id: created.id,
+        await service.api.v1RulesIdTriggerPost(
+          id: saved.id,
           start: fmt.format(start),
           end: fmt.format(now),
         );
       }
 
       if (mounted) {
-        Navigator.of(context).pop(created);
+        Navigator.of(context).pop(BillRuleDialogResult(rule: saved));
       }
     } catch (e, stackTrace) {
-      log.severe('Error creating bill rule', e, stackTrace);
+      log.severe('Error saving bill rule', e, stackTrace);
       if (mounted) {
         setState(() => _saving = false);
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error al crear regla: $e')));
+        ).showSnackBar(SnackBar(content: Text('Error al guardar regla: $e')));
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool canAddBillRange =
+        !_hasAmountTrigger &&
+        (billMinAmount(widget.bill) > 0 || billMaxAmount(widget.bill) > 0);
+
     return AlertDialog(
       title: Row(
         children: <Widget>[
@@ -1115,11 +1378,15 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
             color: FtColors.primaryOf(context),
           ),
           const SizedBox(width: 10),
-          const Expanded(child: Text('Nueva regla automática')),
+          Expanded(
+            child: Text(
+              _isEditing ? 'Editar regla automática' : 'Nueva regla automática',
+            ),
+          ),
         ],
       ),
       content: SizedBox(
-        width: 420,
+        width: 440,
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -1129,71 +1396,108 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
               children: <Widget>[
                 TextFormField(
                   controller: _titleController,
+                  maxLength: 100,
                   decoration: const InputDecoration(
                     labelText: 'Título de la regla',
                     prefixIcon: Icon(Icons.title_outlined),
+                    counterText: '',
                   ),
                   validator: (String? v) => (v == null || v.trim().isEmpty)
                       ? 'Introduce un título'
                       : null,
                 ),
+                if (_isEditing) ...<Widget>[
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Regla activa'),
+                    value: _active,
+                    onChanged: _saving
+                        ? null
+                        : (bool v) => setState(() => _active = v),
+                  ),
+                ],
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: _matchController,
-                  decoration: const InputDecoration(
-                    labelText: 'Texto a buscar',
-                    hintText: 'Ej. NETFLIX, IBERDROLA, DIGI...',
-                    prefixIcon: Icon(Icons.search),
+                Text(
+                  'Coincidencia',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
-                  validator: (String? v) => (v == null || v.trim().isEmpty)
-                      ? 'Introduce un texto'
-                      : null,
                 ),
-                const SizedBox(height: 8),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Descripción contiene el texto'),
-                  value: _matchDescription,
-                  onChanged: (bool? v) =>
-                      setState(() => _matchDescription = v ?? true),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Cuenta de gasto / comercio contiene'),
-                  value: _matchDestination,
-                  onChanged: (bool? v) =>
-                      setState(() => _matchDestination = v ?? true),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Restringir al rango de importe'),
-                  subtitle: const Text(
-                    'Exige todas las condiciones marcadas (modo estricto)',
-                    style: TextStyle(fontSize: 11),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: const <ButtonSegment<bool>>[
+                      ButtonSegment<bool>(
+                        value: false,
+                        label: Text('Cualquiera (O)'),
+                      ),
+                      ButtonSegment<bool>(
+                        value: true,
+                        label: Text('Todas (Y)'),
+                      ),
+                    ],
+                    selected: <bool>{_strict},
+                    onSelectionChanged: _saving
+                        ? null
+                        : (Set<bool> selection) =>
+                              setState(() => _strict = selection.first),
                   ),
-                  value: _includeAmountRange,
-                  onChanged: (bool? v) =>
-                      setState(() => _includeAmountRange = v ?? false),
                 ),
-                if (_includeAmountRange &&
-                    _matchDescription &&
-                    _matchDestination)
+                if (!_strict && _hasAmountTrigger)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      'Aviso: en modo estricto el texto debe aparecer tanto en la descripción como en el comercio. Desmarca uno si solo coincide en un campo.',
+                      'Aviso: en modo Cualquiera (O), una condición de importe coincidirá con cualquier gasto en ese rango aunque no coincida el texto. Usa "Todas (Y)".',
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: FtColors.warningOf(context),
                       ),
                     ),
                   ),
-                const Divider(height: 16),
+                if (_strict && _hasSameTextInDescAndMerchant)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Aviso: en modo Todas (Y) el texto debe aparecer tanto en la descripción como en el comercio. Elimina una si solo coincide en un campo.',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: FtColors.warningOf(context),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 14),
+                Text(
+                  'Condiciones',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (int i = 0; i < _triggers.length; i++)
+                  _buildTriggerCard(context, i),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    ActionChip(
+                      avatar: const Icon(Icons.add, size: 16),
+                      label: const Text('Añadir condición'),
+                      onPressed: _saving ? null : _addTrigger,
+                    ),
+                    if (canAddBillRange)
+                      ActionChip(
+                        avatar: const Icon(Icons.euro_outlined, size: 16),
+                        label: const Text('Rango importe'),
+                        onPressed: _saving ? null : _addBillAmountRange,
+                      ),
+                  ],
+                ),
+                const Divider(height: 20),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
@@ -1202,8 +1506,10 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
                     'Ejecutar sobre movimientos del último año',
                   ),
                   value: _triggerRetroactively,
-                  onChanged: (bool? v) =>
-                      setState(() => _triggerRetroactively = v ?? true),
+                  onChanged: _saving
+                      ? null
+                      : (bool? v) =>
+                            setState(() => _triggerRetroactively = v ?? false),
                 ),
               ],
             ),
@@ -1211,6 +1517,13 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
         ),
       ),
       actions: <Widget>[
+        if (_isEditing)
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: cs.error),
+            onPressed: _saving ? null : _deleteRule,
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Eliminar'),
+          ),
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
@@ -1223,9 +1536,125 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Crear regla'),
+              : Text(_isEditing ? 'Guardar' : 'Crear regla'),
         ),
       ],
+    );
+  }
+
+  Widget _buildTriggerCard(BuildContext context, int index) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final _RuleTriggerDraft draft = _triggers[index];
+    final List<RuleTriggerKeyword> options = <RuleTriggerKeyword>[
+      ..._commonTriggerTypes,
+      if (!_commonTriggerTypes.contains(draft.type)) draft.type,
+    ];
+    final bool needsValue = ruleTriggerNeedsValue(draft.type);
+    final bool isAmount = isAmountRuleTrigger(draft.type);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: DropdownButtonFormField<RuleTriggerKeyword>(
+                  initialValue: draft.type,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(),
+                  ),
+                  items: options
+                      .map(
+                        (RuleTriggerKeyword k) =>
+                            DropdownMenuItem<RuleTriggerKeyword>(
+                              value: k,
+                              child: Text(
+                                ruleTriggerLabel(k),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                      )
+                      .toList(),
+                  onChanged: _saving
+                      ? null
+                      : (RuleTriggerKeyword? value) {
+                          if (value == null) return;
+                          setState(() => draft.type = value);
+                        },
+                ),
+              ),
+              if (_triggers.length > 1) ...<Widget>[
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Quitar condición',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _saving ? null : () => _removeTrigger(index),
+                  icon: Icon(Icons.close, size: 18, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+          if (needsValue) ...<Widget>[
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: draft.controller,
+              keyboardType: isAmount
+                  ? const TextInputType.numberWithOptions(decimal: true)
+                  : TextInputType.text,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: isAmount ? 'Importe' : 'Texto a buscar',
+                hintText: isAmount ? 'Ej. 12.99' : 'Ej. NETFLIX, DIGI...',
+                border: const OutlineInputBorder(),
+              ),
+              validator: (String? v) {
+                if (!ruleTriggerNeedsValue(draft.type)) return null;
+                final String trimmed = (v ?? '').trim();
+                if (trimmed.isEmpty) {
+                  return isAmount
+                      ? 'Introduce un importe'
+                      : 'Introduce un texto';
+                }
+                if (isAmount) {
+                  final double? parsed = double.tryParse(
+                    trimmed.replaceAll(',', '.'),
+                  );
+                  if (parsed == null || parsed < 0) {
+                    return 'Importe no válido';
+                  }
+                }
+                return null;
+              },
+            ),
+          ],
+          if (draft.prohibited) ...<Widget>[
+            const SizedBox(height: 6),
+            FilterChip(
+              label: const Text('Condición negada (NO)'),
+              selected: draft.prohibited,
+              visualDensity: VisualDensity.compact,
+              onSelected: _saving
+                  ? null
+                  : (bool selected) =>
+                        setState(() => draft.prohibited = selected),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

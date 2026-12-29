@@ -338,3 +338,108 @@ bool isFireflyBillDateClearError(String rawBody) {
   } catch (_) {}
   return false;
 }
+
+/// Etiqueta legible en español para un tipo de disparador (`RuleTriggerKeyword`).
+String ruleTriggerLabel(RuleTriggerKeyword? type) => switch (type) {
+  RuleTriggerKeyword.descriptionContains => 'Descripción contiene',
+  RuleTriggerKeyword.descriptionIs => 'Descripción es',
+  RuleTriggerKeyword.descriptionStarts => 'Descripción empieza por',
+  RuleTriggerKeyword.descriptionEnds => 'Descripción termina en',
+  RuleTriggerKeyword.toAccountContains => 'Comercio contiene',
+  RuleTriggerKeyword.toAccountIs ||
+  RuleTriggerKeyword.destinationAccountIs => 'Comercio es',
+  RuleTriggerKeyword.toAccountStarts => 'Comercio empieza por',
+  RuleTriggerKeyword.toAccountEnds => 'Comercio termina en',
+  RuleTriggerKeyword.fromAccountContains => 'Cuenta origen contiene',
+  RuleTriggerKeyword.fromAccountIs ||
+  RuleTriggerKeyword.sourceAccountIs => 'Cuenta origen es',
+  RuleTriggerKeyword.fromAccountStarts ||
+  RuleTriggerKeyword.sourceAccountStarts => 'Cuenta origen empieza por',
+  RuleTriggerKeyword.fromAccountEnds => 'Cuenta origen termina en',
+  RuleTriggerKeyword.amountMore => 'Importe mayor que',
+  RuleTriggerKeyword.amountLess => 'Importe menor que',
+  RuleTriggerKeyword.amountExactly => 'Importe exacto',
+  RuleTriggerKeyword.notesContains => 'Notas contienen',
+  RuleTriggerKeyword.notesAre => 'Notas son',
+  RuleTriggerKeyword.categoryIs => 'Categoría es',
+  RuleTriggerKeyword.budgetIs => 'Presupuesto es',
+  RuleTriggerKeyword.tagIs => 'Etiqueta es',
+  RuleTriggerKeyword.currencyIs => 'Divisa es',
+  RuleTriggerKeyword.transactionType => 'Tipo de movimiento',
+  _ => type?.value ?? 'Condición',
+};
+
+/// Indica si un tipo de disparador compara importes numéricos.
+bool isAmountRuleTrigger(RuleTriggerKeyword? type) =>
+    type == RuleTriggerKeyword.amountMore ||
+    type == RuleTriggerKeyword.amountLess ||
+    type == RuleTriggerKeyword.amountExactly;
+
+/// Indica si un tipo de disparador requiere un valor textual/numérico.
+bool ruleTriggerNeedsValue(RuleTriggerKeyword? type) => switch (type) {
+  RuleTriggerKeyword.hasAttachments ||
+  RuleTriggerKeyword.hasNoCategory ||
+  RuleTriggerKeyword.hasAnyCategory ||
+  RuleTriggerKeyword.hasNoBudget ||
+  RuleTriggerKeyword.hasAnyBudget ||
+  RuleTriggerKeyword.hasNoTag ||
+  RuleTriggerKeyword.hasAnyTag ||
+  RuleTriggerKeyword.noNotes ||
+  RuleTriggerKeyword.anyNotes => false,
+  _ => true,
+};
+
+/// Normaliza el valor de un disparador antes de enviarlo a Firefly III.
+String normalizeRuleTriggerValue(RuleTriggerKeyword? type, String raw) {
+  final String trimmed = raw.trim();
+  if (isAmountRuleTrigger(type)) {
+    return trimmed.replaceAll(',', '.');
+  }
+  return trimmed;
+}
+
+/// Resumen legible de las condiciones de una regla para mostrar en la tarjeta.
+String ruleTriggersSummary(RuleRead rule) {
+  final List<String> parts = <String>[];
+  for (final RuleTrigger t in rule.attributes.triggers) {
+    if (!(t.active ?? true)) continue;
+    final String prefix = (t.prohibited ?? false) ? 'NO ' : '';
+    final String label = ruleTriggerLabel(t.type);
+    final String value = t.value.trim();
+    if (value.isNotEmpty) {
+      parts.add('$prefix$label "$value"');
+    } else {
+      parts.add('$prefix$label');
+    }
+  }
+  return parts.join(' · ');
+}
+
+/// Construye el payload JSON para crear (`POST /v1/rules`) o actualizar
+/// (`PUT /v1/rules/{id}`) una regla en Firefly III 6.3+ / 6.7+.
+Map<String, dynamic> buildRuleApiPayload({
+  required String title,
+  required String ruleGroupId,
+  required bool strict,
+  required bool active,
+  required List<Map<String, dynamic>> triggers,
+  required List<Map<String, dynamic>> actions,
+  String? description,
+  String triggerEvent = 'store-journal',
+  bool stopProcessing = false,
+}) {
+  final Map<String, dynamic> payload = <String, dynamic>{
+    'title': title.trim(),
+    'rule_group_id': ruleGroupId,
+    'trigger': triggerEvent,
+    'strict': strict,
+    'active': active,
+    'stop_processing': stopProcessing,
+    'triggers': triggers,
+    'actions': actions,
+  };
+  if (description != null && description.trim().isNotEmpty) {
+    payload['description'] = description.trim();
+  }
+  return payload;
+}
