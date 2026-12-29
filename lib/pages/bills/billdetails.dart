@@ -530,7 +530,7 @@ class _BillDetailsState extends State<BillDetails> {
       ),
     };
 
-    final DateTime? nextMatch = billNextDateInPeriod(_bill);
+    final DateTime? nextMatch = billNextUpcomingDate(_bill);
     final DateTime? lastPaid = billLastPaidDate(_bill);
     final double monthlyEq = billMonthlyEquivalent(_bill);
     final double annualEq = billAnnualEquivalent(_bill);
@@ -720,7 +720,7 @@ class _BillDetailsState extends State<BillDetails> {
               _infoRow(
                 context,
                 Icons.autorenew_outlined,
-                'Fecha de renovación',
+                'Aviso renovación / baja',
                 dateFmt.format(attr.extensionDate!.toLocal()),
               ),
             if (notes.isNotEmpty) ...<Widget>[

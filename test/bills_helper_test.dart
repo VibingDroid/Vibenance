@@ -65,12 +65,19 @@ void main() {
       expect(billPeriodStatus(b, now: now), BillPeriodStatus.expected);
     });
 
-    test('falls back to payDates when nextExpectedMatch is null', () {
-      final BillRead b = _makeBill(
-        payDates: <DateTime>[DateTime(2026, 12, 12)],
-      );
-      expect(billPeriodStatus(b, now: now), BillPeriodStatus.dueSoon);
-    });
+    test(
+      'returns notExpected when nextExpectedMatch is null even if payDates has a future date outside period',
+      () {
+        final BillRead b = _makeBill(
+          repeatFreq: BillRepeatFrequency.yearly,
+          payDates: <DateTime>[DateTime(2027, 11, 25)],
+          nextExpectedMatch: null,
+        );
+        expect(billPeriodStatus(b, now: now), BillPeriodStatus.notExpected);
+        expect(billNextDateInPeriod(b), isNull);
+        expect(billNextUpcomingDate(b), DateTime(2027, 11, 25));
+      },
+    );
 
     test('returns notExpected when no paid or pay dates in period', () {
       final BillRead b = _makeBill(payDates: <DateTime>[]);

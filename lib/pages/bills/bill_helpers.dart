@@ -35,9 +35,18 @@ BillPeriodStatus billPeriodStatus(BillRead bill, {DateTime? now}) {
   return BillPeriodStatus.notExpected;
 }
 
-/// Devuelve la próxima fecha esperada dentro del período (priorizando
-/// `nextExpectedMatch` y luego el primer elemento de `payDates`).
-DateTime? billNextDateInPeriod(BillRead bill) {
+/// Devuelve la próxima fecha esperada **dentro del período consultado**.
+///
+/// En Firefly III, `pay_dates` incluye siempre la siguiente fecha futura aunque
+/// caiga fuera del mes/período consultado (p. ej. una factura anual del año
+/// siguiente), mientras que `next_expected_match` solo viene informado cuando
+/// la factura se espera realmente en el período pedido.
+DateTime? billNextDateInPeriod(BillRead bill) =>
+    bill.attributes.nextExpectedMatch?.toLocal();
+
+/// Devuelve la próxima fecha futura conocida de la factura (en el período o en
+/// períodos posteriores), útil para mostrar "Próx. cobro" y para ordenar.
+DateTime? billNextUpcomingDate(BillRead bill) {
   if (bill.attributes.nextExpectedMatch != null) {
     return bill.attributes.nextExpectedMatch!.toLocal();
   }

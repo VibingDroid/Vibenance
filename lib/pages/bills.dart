@@ -451,8 +451,8 @@ class _BillsPageState extends State<BillsPage>
           a,
         ).compareTo(billAverageAmount(b)),
         BillsSort.nextDate => () {
-          final DateTime? da = billNextDateInPeriod(a);
-          final DateTime? db = billNextDateInPeriod(b);
+          final DateTime? da = billNextUpcomingDate(a);
+          final DateTime? db = billNextUpcomingDate(b);
           if (da == null && db == null) return 0;
           if (da == null) return 1;
           if (db == null) return -1;
@@ -1240,7 +1240,18 @@ class _BillsPageState extends State<BillsPage>
             ? FtColors.warningOf(context)
             : FtColors.primaryOf(context);
       case BillPeriodStatus.notExpected:
-        statusText = 'No este mes';
+        final DateTime? upcoming = billNextUpcomingDate(bill);
+        if (upcoming != null) {
+          final DateTime local = _tzHandler.sTime(upcoming).toLocal();
+          final String formatted = local.year == DateTime.now().year
+              ? shortDate.format(local)
+              : DateFormat.yMMMd(
+                  Localizations.localeOf(context).toString(),
+                ).format(local);
+          statusText = 'No este mes · próx. $formatted';
+        } else {
+          statusText = 'No este mes';
+        }
         statusColor = cs.onSurfaceVariant;
       case BillPeriodStatus.inactive:
         statusText = 'Inactiva';
