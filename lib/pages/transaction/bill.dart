@@ -76,7 +76,7 @@ class _BillDialogState extends State<BillDialog> {
       content: SizedBox(
         width: 500,
         child: AutoCompleteText<AutocompleteBill>(
-          labelText: "Bill Name",
+          labelText: S.of(context).navigationBills,
           //labelIcon: Icons.calendar_today,
           textController: _billTextController,
           focusNode: _billFocusNode,

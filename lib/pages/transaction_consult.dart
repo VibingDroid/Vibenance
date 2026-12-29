@@ -6,6 +6,7 @@ import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/pages/transaction.dart';
+import 'package:vibenance/pages/transaction/bill.dart';
 import 'package:vibenance/pages/transaction/budget_select.dart';
 import 'package:vibenance/pages/transaction/category_select.dart';
 import 'package:vibenance/settings.dart';
@@ -146,6 +147,64 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text("Error al recategorizar")));
+    }
+  }
+
+  Future<void> _updateBill(BillRead newBill) async {
+    setState(() {
+      _isUpdating = true;
+    });
+    try {
+      final FireflyIii api = context.read<FireflyService>().api;
+      final String id = _transaction.id;
+      final List<TransactionSplitUpdate> txS = <TransactionSplitUpdate>[];
+      for (int i = 0; i < _transaction.attributes.transactions.length; i++) {
+        final TransactionSplit oldSplit =
+            _transaction.attributes.transactions[i];
+        final TransactionSplitUpdate txSs = TransactionSplitUpdate(
+          amount: oldSplit.amount,
+          billId: newBill.id,
+          budgetName: oldSplit.budgetName ?? "",
+          categoryName: oldSplit.categoryName ?? "",
+          date: oldSplit.date,
+          description: oldSplit.description,
+          destinationName: oldSplit.destinationName ?? "",
+          foreignAmount: oldSplit.foreignCurrencyId != null
+              ? oldSplit.foreignAmount ?? "0"
+              : "0",
+          foreignCurrencyId: oldSplit.foreignCurrencyId,
+          notes: oldSplit.notes ?? "",
+          order: i,
+          sourceName: oldSplit.sourceName ?? "",
+          tags: oldSplit.tags ?? <String>[],
+          transactionJournalId: oldSplit.transactionJournalId ?? "0",
+          type: oldSplit.type,
+          reconciled: oldSplit.reconciled ?? false,
+        );
+        txS.add(_txFilterSameFields(txSs, oldSplit));
+      }
+      final Response<TransactionSingle> resp = await api.v1TransactionsIdPut(
+        id: id,
+        body: TransactionUpdate(
+          groupTitle: _transaction.attributes.groupTitle,
+          transactions: txS,
+        ),
+      );
+      if (resp.isSuccessful && resp.body != null) {
+        await _reloadTransaction();
+      } else {
+        setState(() => _isUpdating = false);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Error al actualizar factura')),
+        );
+      }
+    } catch (e) {
+      setState(() => _isUpdating = false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Error al actualizar factura')),
+      );
     }
   }
 
@@ -659,6 +718,87 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                  ],
+
+                  // Factura / Suscripción (Bill)
+                  if (t.type == TransactionTypeProperty.withdrawal ||
+                      (t.billName?.isNotEmpty ?? false)) ...<Widget>[
+                    InkWell(
+                      onTap: _isUpdating
+                          ? null
+                          : () async {
+                              final BillRead? current =
+                                  (t.billId?.isNotEmpty ?? false) &&
+                                      t.billId != '0'
+                                  ? BillRead(
+                                      type: 'bills',
+                                      id: t.billId!,
+                                      attributes: BillProperties(
+                                        name: t.billName ?? '',
+                                        amountMin: '',
+                                        amountMax: '',
+                                        date: DateTime.now(),
+                                        repeatFreq: BillRepeatFrequency
+                                            .swaggerGeneratedUnknown,
+                                      ),
+                                    )
+                                  : null;
+                              final BillRead? picked =
+                                  await showDialog<BillRead>(
+                                    context: context,
+                                    builder: (BuildContext ctx) =>
+                                        BillDialog(currentBill: current),
+                                  );
+                              if (picked != null &&
+                                  picked.id != (t.billId ?? '0')) {
+                                await _updateBill(picked);
+                              }
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16.0),
+                        child: Row(
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.secondary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                Icons.event_repeat_outlined,
+                                color: Theme.of(context).colorScheme.secondary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Text(
+                                (t.billName?.isNotEmpty ?? false)
+                                    ? t.billName!
+                                    : 'Sin factura vinculada',
+                                style: Theme.of(context).textTheme.bodyLarge
+                                    ?.copyWith(
+                                      color: (t.billName?.isNotEmpty ?? false)
+                                          ? Theme.of(
+                                              context,
+                                            ).colorScheme.onSurface
+                                          : Theme.of(
+                                              context,
+                                            ).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     const Divider(height: 1),

@@ -9,6 +9,8 @@ import 'package:vibenance/auth.dart';
 import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/offline_cache.dart';
+import 'package:vibenance/pages/bills.dart';
+import 'package:vibenance/pages/bills/bill_helpers.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/transactions.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
@@ -112,6 +114,38 @@ class _PiggySummaryItem {
       );
 }
 
+class _BillSummaryItem {
+  const _BillSummaryItem({
+    required this.id,
+    required this.name,
+    required this.amount,
+    required this.paid,
+    this.dateIso,
+  });
+  final String id;
+  final String name;
+  final double amount;
+  final bool paid;
+  final String? dateIso;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'amount': amount,
+    'paid': paid,
+    if (dateIso != null) 'dateIso': dateIso,
+  };
+
+  factory _BillSummaryItem.fromJson(Map<String, dynamic> json) =>
+      _BillSummaryItem(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+        paid: json['paid'] as bool? ?? false,
+        dateIso: json['dateIso'] as String?,
+      );
+}
+
 class _SummaryData {
   const _SummaryData({
     required this.accounts,
@@ -121,6 +155,11 @@ class _SummaryData {
     this.piggyBanks = const <_PiggySummaryItem>[],
     this.piggySavedTotal = 0.0,
     this.piggyTargetTotal = 0.0,
+    this.bills = const <_BillSummaryItem>[],
+    this.billsPaidTotal = 0.0,
+    this.billsPendingTotal = 0.0,
+    this.billsPaidCount = 0,
+    this.billsPendingCount = 0,
   });
   final List<_Account> accounts;
   final double income;
@@ -129,6 +168,11 @@ class _SummaryData {
   final List<_PiggySummaryItem> piggyBanks;
   final double piggySavedTotal;
   final double piggyTargetTotal;
+  final List<_BillSummaryItem> bills;
+  final double billsPaidTotal;
+  final double billsPendingTotal;
+  final int billsPaidCount;
+  final int billsPendingCount;
 
   double get total => accounts
       .where((_Account c) => c.active && c.includeNetWorth && !c.isLiability)
@@ -142,6 +186,11 @@ class _SummaryData {
     'piggyBanks': piggyBanks.map((_PiggySummaryItem p) => p.toJson()).toList(),
     'piggySavedTotal': piggySavedTotal,
     'piggyTargetTotal': piggyTargetTotal,
+    'bills': bills.map((_BillSummaryItem b) => b.toJson()).toList(),
+    'billsPaidTotal': billsPaidTotal,
+    'billsPendingTotal': billsPendingTotal,
+    'billsPaidCount': billsPaidCount,
+    'billsPendingCount': billsPendingCount,
   };
 
   factory _SummaryData.fromJson(Map<String, dynamic> json) => _SummaryData(
@@ -165,6 +214,16 @@ class _SummaryData {
         const <_PiggySummaryItem>[],
     piggySavedTotal: (json['piggySavedTotal'] as num?)?.toDouble() ?? 0.0,
     piggyTargetTotal: (json['piggyTargetTotal'] as num?)?.toDouble() ?? 0.0,
+    bills:
+        (json['bills'] as List<dynamic>?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(_BillSummaryItem.fromJson)
+            .toList() ??
+        const <_BillSummaryItem>[],
+    billsPaidTotal: (json['billsPaidTotal'] as num?)?.toDouble() ?? 0.0,
+    billsPendingTotal: (json['billsPendingTotal'] as num?)?.toDouble() ?? 0.0,
+    billsPaidCount: (json['billsPaidCount'] as num?)?.toInt() ?? 0,
+    billsPendingCount: (json['billsPendingCount'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -446,6 +505,63 @@ class _HomeSummaryState extends State<HomeSummary>
         );
       } catch (_) {}
 
+      final List<_BillSummaryItem> billItems = <_BillSummaryItem>[];
+      double billsPaidTotal = 0.0;
+      double billsPendingTotal = 0.0;
+      int billsPaidCount = 0;
+      int billsPendingCount = 0;
+      try {
+        final String monthEndStr = DateFormat(
+          'yyyy-MM-dd',
+          'en_US',
+        ).format(DateTime(now.year, now.month + 1, 0));
+        final Response<BillArray> respBills = await api.v1BillsGet(
+          page: 1,
+          limit: 100,
+          start: start,
+          end: monthEndStr,
+        );
+        final List<BillRead> activeBills =
+            (respBills.body?.data ?? <BillRead>[])
+                .where((BillRead b) => b.attributes.active ?? true)
+                .toList();
+        for (final BillRead b in activeBills) {
+          final BillPeriodStatus st = billPeriodStatus(b, now: now);
+          if (st == BillPeriodStatus.paid) {
+            final double paidAmt = billPaidAmountInPeriod(b);
+            billsPaidTotal += paidAmt;
+            billsPaidCount++;
+            billItems.add(
+              _BillSummaryItem(
+                id: b.id,
+                name: b.attributes.name ?? 'Factura',
+                amount: paidAmt,
+                paid: true,
+                dateIso: billLastPaidDate(b)?.toIso8601String(),
+              ),
+            );
+          } else if (st == BillPeriodStatus.dueSoon ||
+              st == BillPeriodStatus.expected) {
+            final double avgAmt = billAverageAmount(b);
+            billsPendingTotal += avgAmt;
+            billsPendingCount++;
+            billItems.add(
+              _BillSummaryItem(
+                id: b.id,
+                name: b.attributes.name ?? 'Factura',
+                amount: avgAmt,
+                paid: false,
+                dateIso: billNextDateInPeriod(b)?.toIso8601String(),
+              ),
+            );
+          }
+        }
+        billItems.sort((_BillSummaryItem a, _BillSummaryItem b) {
+          if (a.paid != b.paid) return a.paid ? 1 : -1;
+          return (a.dateIso ?? '').compareTo(b.dateIso ?? '');
+        });
+      } catch (_) {}
+
       final _SummaryData result = _SummaryData(
         accounts: accounts,
         income: sum(incomeR.body),
@@ -454,6 +570,11 @@ class _HomeSummaryState extends State<HomeSummary>
         piggyBanks: piggyItems.take(3).toList(),
         piggySavedTotal: piggySavedTotal,
         piggyTargetTotal: piggyTargetTotal,
+        bills: billItems.take(3).toList(),
+        billsPaidTotal: billsPaidTotal,
+        billsPendingTotal: billsPendingTotal,
+        billsPaidCount: billsPaidCount,
+        billsPendingCount: billsPendingCount,
       );
 
       unawaited(
@@ -738,6 +859,167 @@ class _HomeSummaryState extends State<HomeSummary>
                                       ),
                                     ),
                                   ],
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (data.bills.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        'Facturas del mes',
+                        style: Theme.of(context).textTheme.titleMedium!
+                            .copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (BuildContext context) =>
+                                  const BillsPage(standalone: true),
+                            ),
+                          );
+                        },
+                        child: const Text('Ver todas'),
+                      ),
+                    ],
+                  ),
+                ),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: <Widget>[
+                            Text(
+                              data.billsPendingCount > 0
+                                  ? 'Pendiente (${data.billsPendingCount})'
+                                  : 'Pagado (${data.billsPaidCount})',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                            Text(
+                              currency.fmt(
+                                data.billsPendingCount > 0
+                                    ? data.billsPendingTotal
+                                    : data.billsPaidTotal,
+                                context: context,
+                              ),
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: data.billsPendingCount > 0
+                                        ? FtColors.warningOf(context)
+                                        : FtColors.incomeOf(context),
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          ],
+                        ),
+                        if (data.billsPaidTotal + data.billsPendingTotal >
+                            0) ...<Widget>[
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value:
+                                  (data.billsPaidTotal /
+                                          (data.billsPaidTotal +
+                                              data.billsPendingTotal))
+                                      .clamp(0.0, 1.0),
+                              minHeight: 5,
+                              backgroundColor: Theme.of(
+                                context,
+                              ).colorScheme.surfaceContainerHighest,
+                              color: FtColors.incomeOf(context),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        for (int i = 0; i < data.bills.length; i++) ...<Widget>[
+                          if (i > 0) const SizedBox(height: 8),
+                          Builder(
+                            builder: (BuildContext context) {
+                              final _BillSummaryItem b = data.bills[i];
+                              final DateTime? dt = b.dateIso != null
+                                  ? DateTime.tryParse(b.dateIso!)?.toLocal()
+                                  : null;
+                              final String dateStr = dt != null
+                                  ? DateFormat.MMMd(
+                                      Localizations.localeOf(
+                                        context,
+                                      ).toString(),
+                                    ).format(dt)
+                                  : '';
+                              return Row(
+                                children: <Widget>[
+                                  Icon(
+                                    b.paid
+                                        ? Icons.check_circle_outline
+                                        : Icons.schedule,
+                                    size: 16,
+                                    color: b.paid
+                                        ? FtColors.incomeOf(context)
+                                        : FtColors.warningOf(context),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      b.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                  if (dateStr.isNotEmpty) ...<Widget>[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      dateStr,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    currency.fmt(b.amount, context: context),
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: const <FontFeature>[
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                  ),
                                 ],
                               );
                             },

@@ -2,6 +2,13 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.15] - 2026-12-29
+
+### Added
+- **Facturas y suscripciones (Bills) de Firefly III:** nueva sección en el menú lateral con diseño Material 3 Tonal, selector de mes, tarjeta resumen (*Pagado*, *Pendiente*, barra de progreso y coste mensual/anual equivalente), búsqueda rápida, filtros de estado (*Todas*, *Pendientes*, *Pagadas*, *Otras*), vista agrupada o en lista y caché offline.
+- **Gestión completa (CRUD) y reglas automáticas:** nuevo diálogo `BillAddEditDialog` compatible con Firefly III 6.7+ (importe fijo o rango mínimo–máximo, frecuencia, salto de ciclos, fechas de inicio/fin/renovación, grupos con chips, notas y pausa rápida), creación opcional de regla automática al crear una factura y gestión/ejecución retroactiva de reglas vinculadas desde el detalle.
+- **Detalle renovado, resumen en Inicio y vinculación en movimientos:** ficha `BillDetails` rediseñada con gráfica de evolución de pagos, tarjeta compacta *Facturas del mes* en Inicio y acceso directo para consultar o cambiar la factura vinculada desde el detalle de cada movimiento.
+
 ## [1.0.14] - 2026-12-27
 
 ### Fixed

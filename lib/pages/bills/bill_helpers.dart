@@ -1,0 +1,307 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:vibenance/extensions.dart';
+import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+
+/// Estado de una factura (Bill) en el período consultado.
+enum BillPeriodStatus { inactive, paid, dueSoon, expected, notExpected }
+
+/// Determina el estado de una factura para el período devuelto por la API.
+BillPeriodStatus billPeriodStatus(BillRead bill, {DateTime? now}) {
+  final BillProperties attr = bill.attributes;
+  if (!(attr.active ?? true)) {
+    return BillPeriodStatus.inactive;
+  }
+  if (attr.paidDates?.isNotEmpty ?? false) {
+    return BillPeriodStatus.paid;
+  }
+  final DateTime? expectedDate = billNextDateInPeriod(bill);
+  if (expectedDate != null) {
+    final DateTime ref = now ?? DateTime.now();
+    final DateTime today = DateTime(ref.year, ref.month, ref.day);
+    final DateTime target = DateTime(
+      expectedDate.year,
+      expectedDate.month,
+      expectedDate.day,
+    );
+    final int diffDays = target.difference(today).inDays;
+    if (diffDays <= 5) {
+      return BillPeriodStatus.dueSoon;
+    }
+    return BillPeriodStatus.expected;
+  }
+  return BillPeriodStatus.notExpected;
+}
+
+/// Devuelve la próxima fecha esperada dentro del período (priorizando
+/// `nextExpectedMatch` y luego el primer elemento de `payDates`).
+DateTime? billNextDateInPeriod(BillRead bill) {
+  if (bill.attributes.nextExpectedMatch != null) {
+    return bill.attributes.nextExpectedMatch!.toLocal();
+  }
+  final List<DateTime>? payDates = bill.attributes.payDates;
+  if (payDates != null && payDates.isNotEmpty) {
+    return payDates.first.toLocal();
+  }
+  return null;
+}
+
+/// Devuelve la fecha de pago más reciente en el período actual si existe.
+DateTime? billLastPaidDate(BillRead bill) {
+  final List<BillProperties$PaidDates$Item>? paid = bill.attributes.paidDates;
+  if (paid == null || paid.isEmpty) return null;
+  DateTime? latest;
+  for (final BillProperties$PaidDates$Item item in paid) {
+    final DateTime? d = item.date?.toLocal();
+    if (d != null && (latest == null || d.isAfter(latest))) {
+      latest = d;
+    }
+  }
+  return latest;
+}
+
+/// Importe mínimo parseado.
+double billMinAmount(BillRead bill) =>
+    double.tryParse(bill.attributes.amountMin ?? '') ?? 0.0;
+
+/// Importe máximo parseado.
+double billMaxAmount(BillRead bill) =>
+    double.tryParse(bill.attributes.amountMax ?? '') ?? 0.0;
+
+/// Importe estimado medio de la factura.
+double billAverageAmount(BillRead bill) {
+  final double avg = double.tryParse(bill.attributes.amountAvg ?? '') ?? 0.0;
+  if (avg > 0) return avg;
+  final double min = billMinAmount(bill);
+  final double max = billMaxAmount(bill);
+  if (min > 0 && max > 0) return (min + max) / 2.0;
+  return max > 0 ? max : min;
+}
+
+/// Importe efectivamente pagado durante el período consultado.
+double billPaidAmountInPeriod(BillRead bill) {
+  final List<BillProperties$PaidDates$Item>? paid = bill.attributes.paidDates;
+  if (paid == null || paid.isEmpty) return 0.0;
+  double total = 0.0;
+  for (final BillProperties$PaidDates$Item item in paid) {
+    final double amt = (double.tryParse(item.amount ?? '') ?? 0.0).abs();
+    total += amt;
+  }
+  return total > 0 ? total : billAverageAmount(bill);
+}
+
+/// Equivalente mensual normalizado según frecuencia y ciclos saltados (`skip`).
+double billMonthlyEquivalent(BillRead bill) {
+  if (!(bill.attributes.active ?? true)) return 0.0;
+  final double avg = billAverageAmount(bill);
+  if (avg <= 0) return 0.0;
+  final int cycleMultiplier = (bill.attributes.skip ?? 0) + 1;
+  final double baseMonthly = switch (bill.attributes.repeatFreq) {
+    BillRepeatFrequency.weekly => avg * (52.0 / 12.0),
+    BillRepeatFrequency.monthly => avg,
+    BillRepeatFrequency.quarterly => avg / 3.0,
+    BillRepeatFrequency.halfYear => avg / 6.0,
+    BillRepeatFrequency.yearly => avg / 12.0,
+    _ => avg,
+  };
+  return baseMonthly / cycleMultiplier;
+}
+
+/// Equivalente anual normalizado de una factura activa.
+double billAnnualEquivalent(BillRead bill) =>
+    billMonthlyEquivalent(bill) * 12.0;
+
+/// Etiqueta legible en español de la frecuencia (incluyendo `skip` si > 0).
+String billFrequencyLabel(BillRepeatFrequency? freq, {int skip = 0}) {
+  final String base = switch (freq) {
+    BillRepeatFrequency.weekly => 'Semanal',
+    BillRepeatFrequency.monthly => 'Mensual',
+    BillRepeatFrequency.quarterly => 'Trimestral',
+    BillRepeatFrequency.halfYear => 'Semestral',
+    BillRepeatFrequency.yearly => 'Anual',
+    _ => 'Periódica',
+  };
+  if (skip <= 0) return base;
+  final int every = skip + 1;
+  final String unit = switch (freq) {
+    BillRepeatFrequency.weekly => 'semanas',
+    BillRepeatFrequency.monthly => 'meses',
+    BillRepeatFrequency.quarterly => 'trimestres',
+    BillRepeatFrequency.halfYear => 'semestres',
+    BillRepeatFrequency.yearly => 'años',
+    _ => 'ciclos',
+  };
+  return '$base · cada $every $unit';
+}
+
+/// Etiqueta corta de frecuencia para chips.
+String billFrequencyShortLabel(BillRepeatFrequency freq) => switch (freq) {
+  BillRepeatFrequency.weekly => 'Semanal',
+  BillRepeatFrequency.monthly => 'Mensual',
+  BillRepeatFrequency.quarterly => 'Trimestral',
+  BillRepeatFrequency.halfYear => 'Semestral',
+  BillRepeatFrequency.yearly => 'Anual',
+  BillRepeatFrequency.swaggerGeneratedUnknown => 'Otra',
+};
+
+/// Construye un `CurrencyRead` seguro a partir de los atributos de la factura.
+CurrencyRead currencyForBill(BillRead bill, CurrencyRead fallback) {
+  final String code = bill.attributes.currencyCode ?? '';
+  final String symbol = bill.attributes.currencySymbol ?? '';
+  if (code.isEmpty && symbol.isEmpty) {
+    return fallback;
+  }
+  return CurrencyRead(
+    id: bill.attributes.currencyId ?? fallback.id,
+    type: 'currencies',
+    attributes: CurrencyProperties(
+      code: code.isNotEmpty ? code : fallback.attributes.code,
+      name: bill.attributes.currencyName ?? fallback.attributes.name,
+      symbol: symbol.isNotEmpty ? symbol : fallback.attributes.symbol,
+      decimalPlaces:
+          bill.attributes.currencyDecimalPlaces ??
+          fallback.attributes.decimalPlaces,
+    ),
+  );
+}
+
+/// Formatea el importe esperado de una factura (exacto o aproximado).
+String billAmountSummary(
+  BillRead bill,
+  CurrencyRead currency, {
+  BuildContext? context,
+  bool? obscure,
+}) {
+  final double min = billMinAmount(bill);
+  final double max = billMaxAmount(bill);
+  final double avg = billAverageAmount(bill);
+  final String formatted = currency.fmt(
+    avg,
+    context: context,
+    obscure: obscure,
+  );
+  if ((max - min).abs() > 0.005) {
+    return '~ $formatted';
+  }
+  return formatted;
+}
+
+/// Formatea el rango completo (ej. `40,00 € – 65,00 €`) o el importe exacto.
+String billAmountRangeDisplay(
+  BillRead bill,
+  CurrencyRead currency, {
+  BuildContext? context,
+  bool? obscure,
+}) {
+  final double min = billMinAmount(bill);
+  final double max = billMaxAmount(bill);
+  if ((max - min).abs() <= 0.005) {
+    return currency.fmt(min, context: context, obscure: obscure);
+  }
+  return '${currency.fmt(min, context: context, obscure: obscure)} – ${currency.fmt(max, context: context, obscure: obscure)}';
+}
+
+/// Construye el payload JSON compatible con Firefly III 6.3+ / 6.7+.
+///
+/// Reglas clave de Firefly III 6.7.x:
+/// - `POST /v1/bills`: exige `name`, `amount_min > 0`, `amount_max >= amount_min`,
+///   `date`, `repeat_freq`. `notes` tiene regla `min:1` si no es `null`.
+/// - `PUT /v1/bills/{id}`: `end_date` y `extension_date` NO aceptan `null` en
+///   `UpdateRequest`, por lo que se omiten si son nulos. Además,
+///   `BillUpdateService` tiene un bug upstream que desactiva la divisa si se
+///   envía `currency_id`/`currency_code`, así que se omiten en edición.
+Map<String, dynamic> buildBillApiPayload({
+  required bool isEditing,
+  required String name,
+  required double amountMin,
+  required double amountMax,
+  required DateTime date,
+  required BillRepeatFrequency repeatFreq,
+  int decimals = 2,
+  int skip = 0,
+  bool active = true,
+  DateTime? endDate,
+  DateTime? extensionDate,
+  String? currencyId,
+  String? currencyCode,
+  String notes = '',
+  String objectGroupTitle = '',
+}) {
+  final DateFormat apiDateFmt = DateFormat('yyyy-MM-dd', 'en_US');
+  final String trimmedName = name.trim();
+  final String trimmedNotes = notes.trim();
+  final String trimmedGroup = objectGroupTitle.trim();
+  final String freqValue = repeatFreq.value ?? 'monthly';
+
+  final Map<String, dynamic> payload = <String, dynamic>{
+    'name': trimmedName,
+    'amount_min': amountMin.toStringAsFixed(decimals),
+    'amount_max': amountMax.toStringAsFixed(decimals),
+    'date': apiDateFmt.format(date),
+    'repeat_freq': freqValue,
+    'skip': skip.clamp(0, 31),
+    'active': active,
+  };
+
+  if (endDate != null) {
+    payload['end_date'] = apiDateFmt.format(endDate);
+  }
+  if (extensionDate != null) {
+    payload['extension_date'] = apiDateFmt.format(extensionDate);
+  }
+
+  if (isEditing) {
+    // En PUT: enviar null limpia las notas y '' limpia el grupo.
+    payload['notes'] = trimmedNotes.isNotEmpty ? trimmedNotes : null;
+    payload['object_group_title'] = trimmedGroup;
+  } else {
+    if (currencyId != null && currencyId.isNotEmpty && currencyId != '0') {
+      payload['currency_id'] = currencyId;
+    }
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      payload['currency_code'] = currencyCode;
+    }
+    if (trimmedNotes.isNotEmpty) {
+      payload['notes'] = trimmedNotes;
+    }
+    if (trimmedGroup.isNotEmpty) {
+      payload['object_group_title'] = trimmedGroup;
+    }
+  }
+
+  return payload;
+}
+
+/// Parsea respuestas de error 422/4xx de Firefly III (Laravel) mostrando cada
+/// campo inválido de forma legible.
+String formatFireflyValidationError(String rawBody, String fallback) {
+  try {
+    final dynamic decoded = json.decode(rawBody);
+    if (decoded is Map<String, dynamic>) {
+      final String? message = decoded['message'] as String?;
+      final dynamic errors = decoded['errors'];
+      if (errors is Map<String, dynamic> && errors.isNotEmpty) {
+        final List<String> lines = <String>[];
+        for (final MapEntry<String, dynamic> entry in errors.entries) {
+          final dynamic val = entry.value;
+          if (val is List) {
+            for (final dynamic item in val) {
+              lines.add('• $item');
+            }
+          } else if (val != null) {
+            lines.add('• $val');
+          }
+        }
+        if (lines.isNotEmpty) {
+          return lines.join('\n');
+        }
+      }
+      if (message != null && message.isNotEmpty) {
+        return message;
+      }
+    }
+  } catch (_) {}
+  return fallback;
+}

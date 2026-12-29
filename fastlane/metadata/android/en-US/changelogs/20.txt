@@ -1,0 +1,1 @@
+Full Firefly III Bills & Subscriptions support: new drawer screen with month switcher, paid/pending summary card, normalized monthly/annual cost, full create/edit/pause/delete workflow (fixed or min-max range, frequencies, groups, notes), automatic matching rules with retroactive trigger, Home summary card, and bill linking from transaction details.

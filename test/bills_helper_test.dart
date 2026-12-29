@@ -1,0 +1,216 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+import 'package:vibenance/pages/bills/bill_helpers.dart';
+
+BillRead _makeBill({
+  String id = '1',
+  String name = 'Netflix',
+  String amountMin = '12.99',
+  String amountMax = '12.99',
+  String? amountAvg,
+  BillRepeatFrequency repeatFreq = BillRepeatFrequency.monthly,
+  int skip = 0,
+  bool active = true,
+  DateTime? nextExpectedMatch,
+  List<DateTime>? payDates,
+  List<BillProperties$PaidDates$Item>? paidDates,
+}) {
+  return BillRead(
+    id: id,
+    type: 'bills',
+    attributes: BillProperties(
+      name: name,
+      amountMin: amountMin,
+      amountMax: amountMax,
+      amountAvg: amountAvg,
+      repeatFreq: repeatFreq,
+      skip: skip,
+      active: active,
+      nextExpectedMatch: nextExpectedMatch,
+      payDates: payDates,
+      paidDates: paidDates,
+    ),
+  );
+}
+
+void main() {
+  group('billPeriodStatus', () {
+    final DateTime now = DateTime(2026, 12, 10);
+
+    test('returns inactive when active is false', () {
+      final BillRead b = _makeBill(active: false);
+      expect(billPeriodStatus(b, now: now), BillPeriodStatus.inactive);
+    });
+
+    test('returns paid when paidDates is non-empty', () {
+      final BillRead b = _makeBill(
+        paidDates: <BillProperties$PaidDates$Item>[
+          BillProperties$PaidDates$Item(
+            date: DateTime(2026, 12, 5),
+            amount: '12.99',
+          ),
+        ],
+      );
+      expect(billPeriodStatus(b, now: now), BillPeriodStatus.paid);
+      expect(billPaidAmountInPeriod(b), closeTo(12.99, 0.001));
+    });
+
+    test('returns dueSoon when expected within 5 days', () {
+      final BillRead b = _makeBill(nextExpectedMatch: DateTime(2026, 12, 14));
+      expect(billPeriodStatus(b, now: now), BillPeriodStatus.dueSoon);
+    });
+
+    test('returns expected when expected after 5 days', () {
+      final BillRead b = _makeBill(nextExpectedMatch: DateTime(2026, 12, 22));
+      expect(billPeriodStatus(b, now: now), BillPeriodStatus.expected);
+    });
+
+    test('falls back to payDates when nextExpectedMatch is null', () {
+      final BillRead b = _makeBill(
+        payDates: <DateTime>[DateTime(2026, 12, 12)],
+      );
+      expect(billPeriodStatus(b, now: now), BillPeriodStatus.dueSoon);
+    });
+
+    test('returns notExpected when no paid or pay dates in period', () {
+      final BillRead b = _makeBill(payDates: <DateTime>[]);
+      expect(billPeriodStatus(b, now: now), BillPeriodStatus.notExpected);
+    });
+  });
+
+  group('monthly & annual equivalents', () {
+    test('normalizes monthly, quarterly, half-year, yearly and weekly', () {
+      expect(
+        billMonthlyEquivalent(
+          _makeBill(
+            amountMin: '10',
+            amountMax: '10',
+            repeatFreq: BillRepeatFrequency.monthly,
+          ),
+        ),
+        closeTo(10.0, 0.01),
+      );
+      expect(
+        billMonthlyEquivalent(
+          _makeBill(
+            amountMin: '90',
+            amountMax: '90',
+            repeatFreq: BillRepeatFrequency.quarterly,
+          ),
+        ),
+        closeTo(30.0, 0.01),
+      );
+      expect(
+        billMonthlyEquivalent(
+          _makeBill(
+            amountMin: '120',
+            amountMax: '120',
+            repeatFreq: BillRepeatFrequency.halfYear,
+          ),
+        ),
+        closeTo(20.0, 0.01),
+      );
+      expect(
+        billMonthlyEquivalent(
+          _makeBill(
+            amountMin: '120',
+            amountMax: '120',
+            repeatFreq: BillRepeatFrequency.yearly,
+          ),
+        ),
+        closeTo(10.0, 0.01),
+      );
+      expect(
+        billAnnualEquivalent(
+          _makeBill(
+            amountMin: '10',
+            amountMax: '10',
+            repeatFreq: BillRepeatFrequency.weekly,
+          ),
+        ),
+        closeTo(520.0, 0.01),
+      );
+    });
+
+    test('accounts for skip cycles and inactive bills', () {
+      expect(
+        billMonthlyEquivalent(
+          _makeBill(
+            amountMin: '60',
+            amountMax: '60',
+            repeatFreq: BillRepeatFrequency.monthly,
+            skip: 1,
+          ),
+        ),
+        closeTo(30.0, 0.01),
+      );
+      expect(billMonthlyEquivalent(_makeBill(active: false)), 0.0);
+    });
+  });
+
+  group('buildBillApiPayload (Firefly III 6.7+ compatibility)', () {
+    test(
+      'POST includes currency and omits empty notes/group/optional dates',
+      () {
+        final Map<String, dynamic> payload = buildBillApiPayload(
+          isEditing: false,
+          name: ' Fibra ',
+          amountMin: 30,
+          amountMax: 30,
+          date: DateTime(2026, 12, 1),
+          repeatFreq: BillRepeatFrequency.monthly,
+          currencyId: '1',
+          currencyCode: 'EUR',
+          notes: '   ',
+          objectGroupTitle: '',
+        );
+        expect(payload['name'], 'Fibra');
+        expect(payload['amount_min'], '30.00');
+        expect(payload['amount_max'], '30.00');
+        expect(payload['date'], '2026-12-01');
+        expect(payload['repeat_freq'], 'monthly');
+        expect(payload['currency_id'], '1');
+        expect(payload['currency_code'], 'EUR');
+        expect(payload.containsKey('notes'), isFalse);
+        expect(payload.containsKey('object_group_title'), isFalse);
+        expect(payload.containsKey('end_date'), isFalse);
+        expect(payload.containsKey('extension_date'), isFalse);
+      },
+    );
+
+    test(
+      'PUT omits currency_id/code and null dates to satisfy Firefly III 6.7 UpdateRequest',
+      () {
+        final Map<String, dynamic> payload = buildBillApiPayload(
+          isEditing: true,
+          name: 'Luz',
+          amountMin: 40,
+          amountMax: 75.5,
+          date: DateTime(2026, 1, 15),
+          repeatFreq: BillRepeatFrequency.monthly,
+          currencyId: '1',
+          currencyCode: 'EUR',
+          notes: '',
+          objectGroupTitle: '',
+        );
+        expect(payload.containsKey('currency_id'), isFalse);
+        expect(payload.containsKey('currency_code'), isFalse);
+        expect(payload.containsKey('end_date'), isFalse);
+        expect(payload.containsKey('extension_date'), isFalse);
+        expect(payload.containsKey('notes'), isTrue);
+        expect(payload['notes'], isNull);
+        expect(payload['object_group_title'], '');
+      },
+    );
+  });
+
+  group('formatFireflyValidationError', () {
+    test('extracts Laravel errors map cleanly', () {
+      const String raw =
+          '{"message":"The given data was invalid.","errors":{"name":["This name is already in use."],"amount_min":["Must be positive."]}}';
+      final String formatted = formatFireflyValidationError(raw, 'Fallback');
+      expect(formatted, contains('This name is already in use.'));
+      expect(formatted, contains('Must be positive.'));
+    });
+  });
+}

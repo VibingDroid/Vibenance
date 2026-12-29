@@ -9,6 +9,7 @@ import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/layout.dart';
 import 'package:vibenance/pages/accounts.dart';
 import 'package:vibenance/pages/ai_categorizer.dart';
+import 'package:vibenance/pages/bills.dart';
 import 'package:vibenance/pages/categories.dart';
 import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/piggybanks.dart';
@@ -205,6 +206,12 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
         const PiggyBanksPage(),
         const Icon(Icons.savings_outlined),
         const Icon(Icons.savings),
+      ),
+      NavDestination(
+        S.of(context).navigationBills,
+        const BillsPage(),
+        const Icon(Icons.event_repeat_outlined),
+        const Icon(Icons.event_repeat),
       ),
       if (aiEnabled)
         NavDestination(
