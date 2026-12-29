@@ -202,6 +202,26 @@ void main() {
         expect(payload['object_group_title'], '');
       },
     );
+
+    test(
+      'PUT includes explicit null when clearing end_date or extension_date',
+      () {
+        final Map<String, dynamic> payload = buildBillApiPayload(
+          isEditing: true,
+          name: 'Contabo',
+          amountMin: 10,
+          amountMax: 10,
+          date: DateTime(2026, 1, 1),
+          repeatFreq: BillRepeatFrequency.monthly,
+          clearEndDate: true,
+          clearExtensionDate: true,
+        );
+        expect(payload.containsKey('end_date'), isTrue);
+        expect(payload['end_date'], isNull);
+        expect(payload.containsKey('extension_date'), isTrue);
+        expect(payload['extension_date'], isNull);
+      },
+    );
   });
 
   group('formatFireflyValidationError', () {
@@ -212,5 +232,17 @@ void main() {
       expect(formatted, contains('This name is already in use.'));
       expect(formatted, contains('Must be positive.'));
     });
+
+    test(
+      'isFireflyBillDateClearError detects upstream 422 on end/extension date',
+      () {
+        const String raw =
+            '{"message":"The extension date field must be a valid date.","errors":{"extension_date":["The extension date field must be a valid date."]}}';
+        expect(isFireflyBillDateClearError(raw), isTrue);
+        const String other =
+            '{"message":"Invalid","errors":{"name":["Already taken"],"extension_date":["Invalid"]}}';
+        expect(isFireflyBillDateClearError(other), isFalse);
+      },
+    );
   });
 }

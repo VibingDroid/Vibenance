@@ -224,6 +224,8 @@ Map<String, dynamic> buildBillApiPayload({
   bool active = true,
   DateTime? endDate,
   DateTime? extensionDate,
+  bool clearEndDate = false,
+  bool clearExtensionDate = false,
   String? currencyId,
   String? currencyCode,
   String notes = '',
@@ -247,9 +249,13 @@ Map<String, dynamic> buildBillApiPayload({
 
   if (endDate != null) {
     payload['end_date'] = apiDateFmt.format(endDate);
+  } else if (isEditing && clearEndDate) {
+    payload['end_date'] = null;
   }
   if (extensionDate != null) {
     payload['extension_date'] = apiDateFmt.format(extensionDate);
+  } else if (isEditing && clearExtensionDate) {
+    payload['extension_date'] = null;
   }
 
   if (isEditing) {
@@ -304,4 +310,22 @@ String formatFireflyValidationError(String rawBody, String fallback) {
     }
   } catch (_) {}
   return fallback;
+}
+
+/// Detecta si un error 422 de Firefly III corresponde al bug conocido de
+/// `Api\V1\Requests\Models\Bill\UpdateRequest`, que omite `nullable` en
+/// `end_date` y `extension_date` y rechaza vaciarlos por API.
+bool isFireflyBillDateClearError(String rawBody) {
+  try {
+    final dynamic decoded = json.decode(rawBody);
+    if (decoded is Map<String, dynamic>) {
+      final dynamic errors = decoded['errors'];
+      if (errors is Map<String, dynamic> && errors.isNotEmpty) {
+        return errors.keys.every(
+          (String k) => k == 'end_date' || k == 'extension_date',
+        );
+      }
+    }
+  } catch (_) {}
+  return false;
 }

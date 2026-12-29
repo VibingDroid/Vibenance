@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+import 'package:vibenance/pages/bills/addedit.dart';
+import 'package:vibenance/pages/bills/bill_helpers.dart';
 import 'package:vibenance/pages/transaction.dart';
-import 'package:vibenance/pages/transaction/bill.dart';
+import 'package:vibenance/pages/transaction/bill_select.dart';
 import 'package:vibenance/pages/transaction/budget_select.dart';
 import 'package:vibenance/pages/transaction/category_select.dart';
 import 'package:vibenance/settings.dart';
@@ -150,7 +152,7 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
     }
   }
 
-  Future<void> _updateBill(BillRead newBill) async {
+  Future<void> _updateBill(BillRead? newBill) async {
     setState(() {
       _isUpdating = true;
     });
@@ -163,7 +165,8 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
             _transaction.attributes.transactions[i];
         final TransactionSplitUpdate txSs = TransactionSplitUpdate(
           amount: oldSplit.amount,
-          billId: newBill.id,
+          billId: newBill?.id ?? "0",
+          billName: newBill == null ? "" : null,
           budgetName: oldSplit.budgetName ?? "",
           categoryName: oldSplit.categoryName ?? "",
           date: oldSplit.date,
@@ -192,18 +195,32 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
       );
       if (resp.isSuccessful && resp.body != null) {
         await _reloadTransaction();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              newBill != null
+                  ? 'Factura vinculada: ${newBill.attributes.name ?? ''}'
+                  : 'Factura desvinculada',
+            ),
+          ),
+        );
       } else {
         setState(() => _isUpdating = false);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error al actualizar factura')),
+        final String detail = formatFireflyValidationError(
+          resp.error?.toString() ?? '',
+          'Error al actualizar factura (${resp.statusCode})',
         );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(detail)));
       }
     } catch (e) {
       setState(() => _isUpdating = false);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error al actualizar factura')),
+        SnackBar(content: Text('Error al actualizar factura: $e')),
       );
     }
   }
@@ -730,31 +747,44 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                       onTap: _isUpdating
                           ? null
                           : () async {
-                              final BillRead? current =
-                                  (t.billId?.isNotEmpty ?? false) &&
-                                      t.billId != '0'
-                                  ? BillRead(
-                                      type: 'bills',
-                                      id: t.billId!,
-                                      attributes: BillProperties(
-                                        name: t.billName ?? '',
-                                        amountMin: '',
-                                        amountMax: '',
-                                        date: DateTime.now(),
-                                        repeatFreq: BillRepeatFrequency
-                                            .swaggerGeneratedUnknown,
-                                      ),
+                              final String suggestedName =
+                                  (t.destinationName?.trim().isNotEmpty ??
+                                      false)
+                                  ? t.destinationName!.trim()
+                                  : t.description.trim();
+                              final double? parsedAmt = double.tryParse(
+                                t.amount,
+                              )?.abs();
+                              final BillInitialDraft? draft =
+                                  t.type == TransactionTypeProperty.withdrawal
+                                  ? BillInitialDraft(
+                                      name: suggestedName,
+                                      amount:
+                                          (parsedAmt != null && parsedAmt > 0)
+                                          ? parsedAmt
+                                          : null,
+                                      date: t.date.toLocal(),
+                                      currencyId: t.currencyId,
+                                      currencyCode: t.currencyCode,
+                                      ruleMatchText: suggestedName,
+                                      enableAutoRule: true,
                                     )
                                   : null;
-                              final BillRead? picked =
-                                  await showDialog<BillRead>(
-                                    context: context,
-                                    builder: (BuildContext ctx) =>
-                                        BillDialog(currentBill: current),
+                              final BillSelectResult? result =
+                                  await BillSelectPage.show(
+                                    context,
+                                    selectedBillId: t.billId,
+                                    selectedBillName: t.billName,
+                                    createDraft: draft,
                                   );
-                              if (picked != null &&
-                                  picked.id != (t.billId ?? '0')) {
-                                await _updateBill(picked);
+                              if (result == null) return;
+                              final String currentId =
+                                  (t.billId?.isNotEmpty ?? false)
+                                  ? t.billId!
+                                  : '0';
+                              final String nextId = result.bill?.id ?? '0';
+                              if (nextId != currentId) {
+                                await _updateBill(result.bill);
                               }
                             },
                       child: Padding(
@@ -777,20 +807,37 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                             ),
                             const SizedBox(width: 16),
                             Expanded(
-                              child: Text(
-                                (t.billName?.isNotEmpty ?? false)
-                                    ? t.billName!
-                                    : 'Sin factura vinculada',
-                                style: Theme.of(context).textTheme.bodyLarge
-                                    ?.copyWith(
-                                      color: (t.billName?.isNotEmpty ?? false)
-                                          ? Theme.of(
-                                              context,
-                                            ).colorScheme.onSurface
-                                          : Theme.of(
-                                              context,
-                                            ).colorScheme.onSurfaceVariant,
-                                    ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    (t.billName?.isNotEmpty ?? false)
+                                        ? t.billName!
+                                        : 'Sin factura vinculada',
+                                    style: Theme.of(context).textTheme.bodyLarge
+                                        ?.copyWith(
+                                          color:
+                                              (t.billName?.isNotEmpty ?? false)
+                                              ? Theme.of(
+                                                  context,
+                                                ).colorScheme.onSurface
+                                              : Theme.of(
+                                                  context,
+                                                ).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                  Text(
+                                    (t.billName?.isNotEmpty ?? false)
+                                        ? 'Factura · toca para cambiar o desvincular'
+                                        : 'Toca para vincular o crear factura',
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
                               ),
                             ),
                             Icon(

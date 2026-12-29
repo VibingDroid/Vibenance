@@ -13,12 +13,37 @@ import 'package:vibenance/pages/bills/bill_helpers.dart';
 import 'package:vibenance/theme.dart';
 import 'package:vibenance/widgets/input_number.dart';
 
+/// Borrador inicial para crear una factura pre-rellenada (p. ej. desde un
+/// movimiento existente).
+class BillInitialDraft {
+  const BillInitialDraft({
+    this.name = '',
+    this.amount,
+    this.date,
+    this.currencyId,
+    this.currencyCode,
+    this.ruleMatchText,
+    this.enableAutoRule = false,
+  });
+
+  final String name;
+  final double? amount;
+  final DateTime? date;
+  final String? currencyId;
+  final String? currencyCode;
+  final String? ruleMatchText;
+  final bool enableAutoRule;
+}
+
 /// Diálogo Material 3 Tonal para crear o editar una factura (Bill) de Firefly III.
 class BillAddEditDialog extends StatefulWidget {
-  const BillAddEditDialog({super.key, this.bill});
+  const BillAddEditDialog({super.key, this.bill, this.initialDraft});
 
   /// Si es `null`, se crea una nueva factura; si no, se edita la existente.
   final BillRead? bill;
+
+  /// Datos sugeridos al crear una factura nueva (p. ej. a partir de un gasto).
+  final BillInitialDraft? initialDraft;
 
   @override
   State<BillAddEditDialog> createState() => _BillAddEditDialogState();
@@ -38,6 +63,8 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
   late DateTime _date;
   DateTime? _endDate;
   DateTime? _extensionDate;
+  bool _hadInitialEndDate = false;
+  bool _hadInitialExtensionDate = false;
   BillRepeatFrequency _repeatFreq = BillRepeatFrequency.monthly;
   int _skip = 0;
   bool _active = true;
@@ -68,23 +95,34 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
   void initState() {
     super.initState();
     final BillProperties? attr = widget.bill?.attributes;
+    final BillInitialDraft? draft = _isEditing ? null : widget.initialDraft;
 
     final double minVal = double.tryParse(attr?.amountMin ?? '') ?? 0.0;
     final double maxVal = double.tryParse(attr?.amountMax ?? '') ?? 0.0;
     _fixedAmount = !_isEditing || (maxVal - minVal).abs() <= 0.005;
 
-    _nameController = TextEditingController(text: attr?.name ?? '');
-    _amountMinController = TextEditingController(
-      text: _cleanNumericText(attr?.amountMin),
-    );
+    final String initialName = attr?.name ?? draft?.name ?? '';
+    final String initialAmount = attr != null
+        ? _cleanNumericText(attr.amountMin)
+        : (draft?.amount != null && draft!.amount! > 0
+              ? _cleanNumericText(draft.amount!.toStringAsFixed(2))
+              : '');
+
+    _nameController = TextEditingController(text: initialName);
+    _amountMinController = TextEditingController(text: initialAmount);
     _amountMaxController = TextEditingController(
-      text: _cleanNumericText(attr?.amountMax),
+      text: attr != null ? _cleanNumericText(attr.amountMax) : initialAmount,
     );
     _groupController = TextEditingController(
       text: attr?.objectGroupTitle ?? '',
     );
     _notesController = TextEditingController(text: attr?.notes ?? '');
-    _ruleMatchController = TextEditingController(text: attr?.name ?? '');
+    _ruleMatchController = TextEditingController(
+      text: draft?.ruleMatchText ?? initialName,
+    );
+    if (draft?.enableAutoRule ?? false) {
+      _createAutoRule = true;
+    }
 
     _nameController.addListener(() {
       if (!_isEditing && !_ruleMatchEditedManually) {
@@ -92,9 +130,11 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
       }
     });
 
-    _date = attr?.date?.toLocal() ?? DateTime.now();
+    _date = attr?.date?.toLocal() ?? draft?.date?.toLocal() ?? DateTime.now();
     _endDate = attr?.endDate?.toLocal();
     _extensionDate = attr?.extensionDate?.toLocal();
+    _hadInitialEndDate = _endDate != null;
+    _hadInitialExtensionDate = _extensionDate != null;
     _repeatFreq =
         (attr?.repeatFreq != null &&
             attr!.repeatFreq != BillRepeatFrequency.swaggerGeneratedUnknown)
@@ -144,14 +184,25 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
               .where((CurrencyRead c) => c.attributes.enabled ?? true)
               .toList();
 
+      final BillInitialDraft? draft = _isEditing ? null : widget.initialDraft;
       CurrencyRead? chosen = _isEditing
           ? currencyForBill(widget.bill!, defaultCurrency)
           : defaultCurrency;
       if (enabledCurrencies.isNotEmpty) {
+        final String? wantId = _isEditing
+            ? chosen.id
+            : (draft?.currencyId?.isNotEmpty ?? false)
+            ? draft!.currencyId
+            : chosen.id;
+        final String? wantCode = _isEditing
+            ? chosen.attributes.code
+            : (draft?.currencyCode?.isNotEmpty ?? false)
+            ? draft!.currencyCode
+            : chosen.attributes.code;
         chosen = enabledCurrencies.firstWhere(
           (CurrencyRead c) =>
-              c.id == chosen?.id ||
-              c.attributes.code == chosen?.attributes.code,
+              (wantId != null && c.id == wantId) ||
+              (wantCode != null && c.attributes.code == wantCode),
           orElse: () => enabledCurrencies.first,
         );
       }
@@ -295,23 +346,31 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
         throw Exception('No hay sesión activa.');
       }
 
-      final Map<String, dynamic> payload = buildBillApiPayload(
-        isEditing: _isEditing,
-        name: _nameController.text,
-        amountMin: minVal,
-        amountMax: maxVal,
-        date: _date,
-        repeatFreq: _repeatFreq,
-        decimals: decimals,
-        skip: _skip,
-        active: _active,
-        endDate: _endDate,
-        extensionDate: _extensionDate,
-        currencyId: activeCurrency.id,
-        currencyCode: activeCurrency.attributes.code,
-        notes: _notesController.text,
-        objectGroupTitle: _groupController.text,
-      );
+      final bool wantClearEnd =
+          _isEditing && _hadInitialEndDate && _endDate == null;
+      final bool wantClearExt =
+          _isEditing && _hadInitialExtensionDate && _extensionDate == null;
+
+      Map<String, dynamic> buildPayload({required bool includeClearDates}) =>
+          buildBillApiPayload(
+            isEditing: _isEditing,
+            name: _nameController.text,
+            amountMin: minVal,
+            amountMax: maxVal,
+            date: _date,
+            repeatFreq: _repeatFreq,
+            decimals: decimals,
+            skip: _skip,
+            active: _active,
+            endDate: _endDate,
+            extensionDate: _extensionDate,
+            clearEndDate: includeClearDates && wantClearEnd,
+            clearExtensionDate: includeClearDates && wantClearExt,
+            currencyId: activeCurrency.id,
+            currencyCode: activeCurrency.attributes.code,
+            notes: _notesController.text,
+            objectGroupTitle: _groupController.text,
+          );
 
       final Uri uri = _isEditing
           ? user.host.replace(
@@ -327,19 +386,32 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
             );
 
       final http.Client client = httpClient;
-      final http.Response resp;
+      http.Response resp;
+      bool dateClearBlockedByApi = false;
       try {
         resp = _isEditing
             ? await client.put(
                 uri,
                 headers: user.headers(),
-                body: json.encode(payload),
+                body: json.encode(buildPayload(includeClearDates: true)),
               )
             : await client.post(
                 uri,
                 headers: user.headers(),
-                body: json.encode(payload),
+                body: json.encode(buildPayload(includeClearDates: false)),
               );
+
+        if (_isEditing &&
+            (wantClearEnd || wantClearExt) &&
+            resp.statusCode == 422 &&
+            isFireflyBillDateClearError(resp.body)) {
+          dateClearBlockedByApi = true;
+          resp = await client.put(
+            uri,
+            headers: user.headers(),
+            body: json.encode(buildPayload(includeClearDates: false)),
+          );
+        }
       } finally {
         client.close();
       }
@@ -373,6 +445,17 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
         json.decode(resp.body) as Map<String, dynamic>,
       );
       final BillRead savedBill = parsed.data;
+
+      if (dateClearBlockedByApi && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 6),
+            content: Text(
+              'Guardado. La API de Firefly III no permite vaciar fecha de fin/renovación una vez fijada; puedes borrarla desde la web de Firefly III.',
+            ),
+          ),
+        );
+      }
 
       if (!_isEditing && _createAutoRule) {
         await _createMatchingRule(
@@ -646,7 +729,7 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Fechas',
+                  'Fecha de inicio',
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: cs.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
@@ -670,51 +753,90 @@ class _BillAddEditDialogState extends State<BillAddEditDialog> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pickDate(field: 'end'),
-                        icon: const Icon(Icons.event_busy_outlined, size: 16),
-                        label: Text(
-                          _endDate != null
-                              ? 'Fin: ${dateFmt.format(_endDate!)}'
-                              : 'Sin fecha fin',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                const SizedBox(height: 6),
+                Theme(
+                  data: Theme.of(
+                    context,
+                  ).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(bottom: 4),
+                    initiallyExpanded:
+                        _endDate != null || _extensionDate != null,
+                    title: Text(
+                      'Fechas de contrato (opcionales)',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    if (_endDate != null && !_isEditing)
-                      IconButton(
-                        tooltip: 'Quitar fecha fin',
-                        onPressed: () => setState(() => _endDate = null),
-                        icon: const Icon(Icons.clear, size: 18),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pickDate(field: 'extension'),
-                        icon: const Icon(Icons.autorenew_outlined, size: 16),
-                        label: Text(
-                          _extensionDate != null
-                              ? 'Renovación: ${dateFmt.format(_extensionDate!)}'
-                              : 'Sin fecha renovación',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                    subtitle: Text(
+                      'El próximo cobro se calcula solo por frecuencia',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
                       ),
                     ),
-                    if (_extensionDate != null && !_isEditing)
-                      IconButton(
-                        tooltip: 'Quitar fecha renovación',
-                        onPressed: () => setState(() => _extensionDate = null),
-                        icon: const Icon(Icons.clear, size: 18),
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _pickDate(field: 'end'),
+                              icon: const Icon(
+                                Icons.event_busy_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _endDate != null
+                                    ? 'Fin contrato: ${dateFmt.format(_endDate!)}'
+                                    : 'Sin fecha de fin',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          if (_endDate != null)
+                            IconButton(
+                              tooltip: 'Quitar fecha de fin',
+                              onPressed: () => setState(() => _endDate = null),
+                              icon: const Icon(Icons.clear, size: 18),
+                            ),
+                        ],
                       ),
-                  ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _pickDate(field: 'extension'),
+                              icon: const Icon(
+                                Icons.autorenew_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _extensionDate != null
+                                    ? 'Aviso renovación/baja: ${dateFmt.format(_extensionDate!)}'
+                                    : 'Sin aviso de permanencia',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          if (_extensionDate != null)
+                            IconButton(
+                              tooltip: 'Quitar aviso de permanencia',
+                              onPressed: () =>
+                                  setState(() => _extensionDate = null),
+                              icon: const Icon(Icons.clear, size: 18),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Solo para avisos antes de renovar o cancelar un contrato (p. ej. seguros). No afecta al calendario de cobros.',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
@@ -929,8 +1051,9 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
         }
       }
 
-      final bool strict =
-          _includeAmountRange && !(_matchDescription && _matchDestination);
+      // Cuando se restringe por importe, la regla DEBE ser estricta (Y) para no
+      // emparejar cualquier gasto del rango sin que coincida el texto.
+      final bool strict = _includeAmountRange;
       final Response<RuleSingle> resp = await api.v1RulesPost(
         body: RuleStore(
           title: _titleController.text.trim().isNotEmpty
@@ -1050,10 +1173,26 @@ class _BillRuleCreateDialogState extends State<BillRuleCreateDialog> {
                   dense: true,
                   controlAffinity: ListTileControlAffinity.leading,
                   title: const Text('Restringir al rango de importe'),
+                  subtitle: const Text(
+                    'Exige todas las condiciones marcadas (modo estricto)',
+                    style: TextStyle(fontSize: 11),
+                  ),
                   value: _includeAmountRange,
                   onChanged: (bool? v) =>
                       setState(() => _includeAmountRange = v ?? false),
                 ),
+                if (_includeAmountRange &&
+                    _matchDescription &&
+                    _matchDestination)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      'Aviso: en modo estricto el texto debe aparecer tanto en la descripción como en el comercio. Desmarca uno si solo coincide en un campo.',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: FtColors.warningOf(context),
+                      ),
+                    ),
+                  ),
                 const Divider(height: 16),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,

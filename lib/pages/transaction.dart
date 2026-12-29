@@ -22,9 +22,10 @@ import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/layout.dart';
 import 'package:vibenance/notificationlistener.dart';
+import 'package:vibenance/pages/bills/addedit.dart';
 import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/pages/transaction/attachments.dart';
-import 'package:vibenance/pages/transaction/bill.dart';
+import 'package:vibenance/pages/transaction/bill_select.dart';
 import 'package:vibenance/pages/transaction/budget_select.dart';
 import 'package:vibenance/pages/transaction/currencies.dart';
 import 'package:vibenance/pages/transaction/delete.dart';
@@ -2532,23 +2533,49 @@ class _TransactionPageState extends State<TransactionPage>
                         onPressed: _savingInProgress
                             ? null
                             : () async {
-                                BillRead? newBill = await showDialog<BillRead>(
-                                  context: context,
-                                  barrierDismissible: false,
-                                  builder: (BuildContext context) =>
-                                      BillDialog(currentBill: _bills[i]),
-                                );
-                                // Back button returns "null"
-                                if (newBill == null) {
+                                final String dest =
+                                    (_destinationAccountTextControllers[i].text
+                                        .trim()
+                                        .isNotEmpty)
+                                    ? _destinationAccountTextControllers[i].text
+                                          .trim()
+                                    : _destinationAccountTextController.text
+                                          .trim();
+                                final String desc = _split
+                                    ? _titleTextControllers[i].text.trim()
+                                    : _titleTextController.text.trim();
+                                final String suggestedName = dest.isNotEmpty
+                                    ? dest
+                                    : desc;
+                                final double amt = _localAmounts[i].abs();
+                                final BillInitialDraft? draft =
+                                    _transactionType ==
+                                        TransactionTypeProperty.withdrawal
+                                    ? BillInitialDraft(
+                                        name: suggestedName,
+                                        amount: amt > 0 ? amt : null,
+                                        date: _date,
+                                        currencyId: _localCurrency?.id,
+                                        currencyCode:
+                                            _localCurrency?.attributes.code,
+                                        ruleMatchText: suggestedName,
+                                        enableAutoRule: true,
+                                      )
+                                    : null;
+                                final BillSelectResult? result =
+                                    await BillSelectPage.show(
+                                      context,
+                                      selectedBillId: _bills[i]?.id,
+                                      selectedBillName:
+                                          _bills[i]?.attributes.name,
+                                      createDraft: draft,
+                                    );
+                                if (result == null) {
                                   return;
                                 }
-                                // Delete bill returns id "0"
-                                if (newBill.id.isEmpty || newBill.id == "0") {
-                                  newBill = null;
-                                }
-                                if (newBill != _bills[i]) {
+                                if (result.bill?.id != _bills[i]?.id) {
                                   setState(() {
-                                    _bills[i] = newBill;
+                                    _bills[i] = result.bill;
                                   });
                                 }
                               },
