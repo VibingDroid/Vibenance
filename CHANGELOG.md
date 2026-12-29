@@ -2,6 +2,23 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.16] - 2026-12-29
+
+### Added
+- **Integración completa de Facturas (Bills) con Presupuestos:**
+  - Asistente *Auto-presupuestar* renovado con 3 estrategias (*Mensualizado prorrateado*, *Este mes* e *Histórico*) que combina gasto variable y facturas activas sin doble cómputo, e incorpora filtro *Solo gastos recurrentes* por defecto (`≥ 2/3`, `≥ 4/6` o `≥ 7/12` meses con gasto significativo o con factura activa) para excluir gastos puntuales.
+  - Tramo visual de **gasto comprometido en facturas** y saldo **Libre real** en la barra global, en cada tarjeta de presupuesto y en el detalle (`BudgetOptionsSheet`), con acceso directo a cada factura asociada.
+  - Sugerencias de 1 toque (*Mensual* / *Este mes*) desde facturas asociadas al crear o editar un presupuesto.
+  - Sincronización directa de presupuesto desde *Estadísticas por grupo* o desde la tarjeta resumen de un grupo en Facturas.
+- **Filtro y estadísticas por grupo en Facturas:** chips de filtro rápido por grupo y tarjeta desplegable *Estadísticas por grupo* con reparto visual y métricas (*Mensual*, *Este mes* y *Anual*).
+- **Reglas automáticas y creación desde movimientos:** edición, activación/pausa, modo estricto y borrado de reglas vinculadas desde el detalle de cada factura; creación directa de factura precargada desde un movimiento.
+
+### Changed
+- **Navegación y detalle de movimientos:** *Facturas* pasa a la barra inferior y *Presupuestos* al menú lateral; retirado el banner grande del Recap en Inicio; indicador de factura en la lista de movimientos, presupuesto más discreto, título ajustado y enlace directo al detalle de la factura en la ficha de movimiento.
+
+### Fixed
+- **Estabilidad y precisión en Facturas:** corregida la detección de facturas pendientes fuera del mes (anuales/trimestrales), vaciado fiable de fechas opcionales (`end_date` / `extension_date`), guardado del selector manual de factura y corrección del cuelgue en la gráfica de pagos por diferencias IEEE-754 sub-ULP en movimientos divididos (splits).
+
 ## [1.0.15] - 2026-12-29
 
 ### Added
