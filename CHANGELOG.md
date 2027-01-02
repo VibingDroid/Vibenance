@@ -2,7 +2,7 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
-## [1.0.18-beta.2] - 2027-01-02
+## [1.0.18-beta.3] - 2027-01-02
 
 ### Added
 - **Previsiones recurrentes (Firefly III Recurrences) en modo solo lectura + matching:** nueva sección *Previsiones* en el menú lateral con cálculo local de ocurrencias (incluyendo reglas inactivas `active: false` para no duplicar importaciones), conciliación automática 1-a-1 contra movimientos reales del mes (gastos, ingresos y traspasos), filtros por tipo/estado y CRUD completo (sin `/trigger`).
