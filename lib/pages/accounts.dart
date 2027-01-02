@@ -9,6 +9,7 @@ import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/pages/accounts/addedit.dart';
+import 'package:vibenance/pages/accounts/reconcile_dialog.dart';
 import 'package:vibenance/pages/home/accounts/row.dart';
 import 'package:vibenance/pages/navigation.dart';
 import 'package:vibenance/theme.dart';
@@ -963,6 +964,8 @@ class _AccountsPageState extends State<AccountsPage> {
                             ),
                           )
                           .then((_) => _fetchAccounts(isRefresh: true));
+                    } else if (action == 'reconcile') {
+                      _openReconcileAccount(account);
                     } else if (action == 'edit') {
                       _openEditAccount(account);
                     }
@@ -978,6 +981,17 @@ class _AccountsPageState extends State<AccountsPage> {
                         ],
                       ),
                     ),
+                    if (type == ShortAccountTypeProperty.asset)
+                      const PopupMenuItem<String>(
+                        value: 'reconcile',
+                        child: Row(
+                          children: <Widget>[
+                            Icon(Icons.trending_up_rounded, size: 20),
+                            SizedBox(width: 12),
+                            Text('Ajustar valor / Revalorizar'),
+                          ],
+                        ),
+                      ),
                     const PopupMenuItem<String>(
                       value: 'edit',
                       child: Row(
@@ -1004,6 +1018,22 @@ class _AccountsPageState extends State<AccountsPage> {
       builder: (BuildContext context) => AccountAddEditDialog(account: account),
     );
     if ((ok ?? false) && mounted) {
+      await _fetchAccounts(isRefresh: true);
+    }
+  }
+
+  Future<void> _openReconcileAccount(AccountRead account) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => ReconcileAssetDialog(account: account),
+    );
+    if ((ok ?? false) && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Valor de "${account.attributes.name}" actualizado'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
       await _fetchAccounts(isRefresh: true);
     }
   }

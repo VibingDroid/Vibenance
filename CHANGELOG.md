@@ -2,6 +2,12 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.18-beta.5] - 2027-01-02
+
+### Added
+- **Revalorización y devaluación de activos (reconciliaciones):** nueva acción *Ajustar valor / Revalorizar* en cuentas de activo (en el menú de Cuentas y en la barra superior de movimientos de cuenta) que calcula automáticamente la diferencia en vivo y registra la transacción `reconciliation` en Firefly III.
+- **Asistente de estimación por IPV del INE (España):** panel desplegable dentro del ajuste de valor que consulta la API oficial del INE (Nacional + 19 CCAA/ciudades, General / Vivienda nueva / Segunda mano), detecta la última fecha de valoración de la cuenta y sugiere el valor actualizado con trazabilidad completa en las notas.
+
 ## [1.0.18-beta.4] - 2027-01-02
 
 ### Changed

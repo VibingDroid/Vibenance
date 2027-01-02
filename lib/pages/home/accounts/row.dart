@@ -10,6 +10,7 @@ import 'package:vibenance/auth.dart';
 import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/l10n/app_localizations.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+import 'package:vibenance/pages/accounts/reconcile_dialog.dart';
 import 'package:vibenance/pages/home/transactions.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
 import 'package:vibenance/theme.dart';
@@ -196,17 +197,49 @@ class _AccountTXpageState extends State<AccountTXpage> {
 
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
+  Key _txKey = UniqueKey();
+  late AccountRead _account;
 
   @override
   void initState() {
     super.initState();
 
-    _name = widget.account.attributes.name;
+    _account = widget.account;
+    _name = _account.attributes.name;
     _titleWidget = Text(_name);
     _editIcon = IconButton(
       icon: const Icon(Icons.edit),
       onPressed: showTextfield,
     );
+  }
+
+  Future<void> _openReconcile() async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => ReconcileAssetDialog(account: _account),
+    );
+    if ((ok ?? false) && mounted) {
+      try {
+        final FireflyIii api = context.read<FireflyService>().api;
+        final Response<AccountSingle> refreshed = await api.v1AccountsIdGet(
+          id: _account.id,
+        );
+        if (refreshed.isSuccessful && refreshed.body != null && mounted) {
+          _account = refreshed.body!.data;
+        }
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _txKey = UniqueKey();
+      });
+      widget.nameUpdateFunc(_name);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Valor de "$_name" actualizado'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   @override
@@ -293,12 +326,24 @@ class _AccountTXpageState extends State<AccountTXpage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: _titleWidget, actions: <Widget>[_editIcon]),
-      floatingActionButton: widget.account.attributes.type == .asset
-          ? NewTransactionFab(context: context, accountId: widget.account.id)
+      appBar: AppBar(
+        title: _titleWidget,
+        actions: <Widget>[
+          if (_account.attributes.type == .asset)
+            IconButton(
+              icon: const Icon(Icons.trending_up_rounded),
+              tooltip: 'Ajustar valor / Revalorizar',
+              onPressed: _openReconcile,
+            ),
+          _editIcon,
+        ],
+      ),
+      floatingActionButton: _account.attributes.type == .asset
+          ? NewTransactionFab(context: context, accountId: _account.id)
           : null,
       body: HomeTransactions(
-        filters: TransactionFilters(account: widget.account),
+        key: _txKey,
+        filters: TransactionFilters(account: _account),
       ),
     );
   }
