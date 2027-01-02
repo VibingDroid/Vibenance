@@ -52,8 +52,9 @@ void main() {
       }
       ''';
 
-      final List<IpvQuarterPoint> points =
-          IneIpvService.parseSeriesResponse(rawJson);
+      final List<IpvQuarterPoint> points = IneIpvService.parseSeriesResponse(
+        rawJson,
+      );
       expect(points.length, 2);
       expect(points.first.label, 'T2 2025');
       expect(points.first.value, 99.043);
@@ -85,121 +86,140 @@ void main() {
       expect(est.buildNote('€'), contains('T3 2026'));
     });
 
-    test('estimateFromPoints falls back to nearest quarter when out of range', () {
-      final List<IpvQuarterPoint> points = <IpvQuarterPoint>[
-        const IpvQuarterPoint(year: 2024, quarter: 1, value: 100.0),
-        const IpvQuarterPoint(year: 2025, quarter: 1, value: 95.0),
-      ];
-      final IpvValuationEstimate est = IneIpvService.estimateFromPoints(
-        region: IneIpvService.regionByCode('MD'),
-        housingType: IpvHousingType.segundaMano,
-        baseValue: 200000.0,
-        baseDate: DateTime(2020, 9, 11),
-        points: points,
-      );
+    test(
+      'estimateFromPoints falls back to nearest quarter when out of range',
+      () {
+        final List<IpvQuarterPoint> points = <IpvQuarterPoint>[
+          const IpvQuarterPoint(year: 2024, quarter: 1, value: 100.0),
+          const IpvQuarterPoint(year: 2025, quarter: 1, value: 95.0),
+        ];
+        final IpvValuationEstimate est = IneIpvService.estimateFromPoints(
+          region: IneIpvService.regionByCode('MD'),
+          housingType: IpvHousingType.segundaMano,
+          baseValue: 200000.0,
+          baseDate: DateTime(2020, 9, 11),
+          points: points,
+        );
 
-      expect(est.usedNearestBase, isTrue);
-      expect(est.basePoint.label, 'T1 2024');
-      expect(est.variationPct, closeTo(-5.0, 0.0001));
-      expect(est.estimatedValue, 190000.0);
-      expect(est.diffAmount, -10000.0);
-    });
+        expect(est.usedNearestBase, isTrue);
+        expect(est.basePoint.label, 'T1 2024');
+        expect(est.variationPct, closeTo(-5.0, 0.0001));
+        expect(est.estimatedValue, 190000.0);
+        expect(est.diffAmount, -10000.0);
+      },
+    );
   });
 
   group('AssetReconciliationService', () {
-    test('selectReconciliationAccount prefers name match, then currency match', () {
-      final AccountRead asset = _makeAccount(
-        id: '1846',
-        name: 'Vivienda habitual',
-        type: ShortAccountTypeProperty.asset,
-        currencyCode: 'EUR',
-      );
-      final AccountRead otherEur = _makeAccount(
-        id: '1900',
-        name: 'Cuenta corriente reconciliación (EUR)',
-        type: ShortAccountTypeProperty.reconciliation,
-        currencyCode: 'EUR',
-      );
-      final AccountRead matchingEur = _makeAccount(
-        id: '1907',
-        name: 'Vivienda habitual reconciliación (EUR)',
-        type: ShortAccountTypeProperty.reconciliation,
-        currencyCode: 'EUR',
-      );
-      final AccountRead usdRec = _makeAccount(
-        id: '1908',
-        name: 'Vivienda habitual reconciliación (USD)',
-        type: ShortAccountTypeProperty.reconciliation,
-        currencyCode: 'USD',
-        currencyId: '2',
-      );
+    test(
+      'selectReconciliationAccount prefers name match, then currency match',
+      () {
+        final AccountRead asset = _makeAccount(
+          id: '1846',
+          name: 'Vivienda habitual',
+          type: ShortAccountTypeProperty.asset,
+          currencyCode: 'EUR',
+        );
+        final AccountRead otherEur = _makeAccount(
+          id: '1900',
+          name: 'Cuenta corriente reconciliación (EUR)',
+          type: ShortAccountTypeProperty.reconciliation,
+          currencyCode: 'EUR',
+        );
+        final AccountRead matchingEur = _makeAccount(
+          id: '1907',
+          name: 'Vivienda habitual reconciliación (EUR)',
+          type: ShortAccountTypeProperty.reconciliation,
+          currencyCode: 'EUR',
+        );
+        final AccountRead usdRec = _makeAccount(
+          id: '1908',
+          name: 'Vivienda habitual reconciliación (USD)',
+          type: ShortAccountTypeProperty.reconciliation,
+          currencyCode: 'USD',
+          currencyId: '2',
+        );
 
-      final AccountRead? selected =
-          AssetReconciliationService.selectReconciliationAccount(
-        assetAccount: asset,
-        reconciliationAccounts: <AccountRead>[usdRec, otherEur, matchingEur],
-      );
-      expect(selected?.id, '1907');
+        final AccountRead? selected =
+            AssetReconciliationService.selectReconciliationAccount(
+              assetAccount: asset,
+              reconciliationAccounts: <AccountRead>[
+                usdRec,
+                otherEur,
+                matchingEur,
+              ],
+            );
+        expect(selected?.id, '1907');
 
-      final AccountRead? fallback =
-          AssetReconciliationService.selectReconciliationAccount(
-        assetAccount: asset,
-        reconciliationAccounts: <AccountRead>[usdRec, otherEur],
-      );
-      expect(fallback?.id, '1900');
+        final AccountRead? fallback =
+            AssetReconciliationService.selectReconciliationAccount(
+              assetAccount: asset,
+              reconciliationAccounts: <AccountRead>[usdRec, otherEur],
+            );
+        expect(fallback?.id, '1900');
 
-      final AccountRead? none =
-          AssetReconciliationService.selectReconciliationAccount(
-        assetAccount: asset,
-        reconciliationAccounts: <AccountRead>[usdRec],
-      );
-      expect(none, isNull);
-    });
+        final AccountRead? none =
+            AssetReconciliationService.selectReconciliationAccount(
+              assetAccount: asset,
+              reconciliationAccounts: <AccountRead>[usdRec],
+            );
+        expect(none, isNull);
+      },
+    );
 
-    test('buildPayload sets correct direction for revaluation and devaluation', () {
-      final ReconciliationPayload? reval =
-          AssetReconciliationService.buildPayload(
-        assetAccountId: '1846',
-        reconciliationAccountId: '1907',
-        currentBalance: 176348.27,
-        targetBalance: 251870.40,
-      );
-      expect(reval, isNotNull);
-      expect(reval!.isRevaluation, isTrue);
-      expect(reval.sourceId, '1907');
-      expect(reval.destinationId, '1846');
-      expect(reval.amount, '75522.13');
+    test(
+      'buildPayload sets correct direction for revaluation and devaluation',
+      () {
+        final ReconciliationPayload? reval =
+            AssetReconciliationService.buildPayload(
+              assetAccountId: '1846',
+              reconciliationAccountId: '1907',
+              currentBalance: 176348.27,
+              targetBalance: 251870.40,
+            );
+        expect(reval, isNotNull);
+        expect(reval!.isRevaluation, isTrue);
+        expect(reval.sourceId, '1907');
+        expect(reval.destinationId, '1846');
+        expect(reval.amount, '75522.13');
 
-      final ReconciliationPayload? deval =
-          AssetReconciliationService.buildPayload(
-        assetAccountId: '1846',
-        reconciliationAccountId: '1907',
-        currentBalance: 250000.00,
-        targetBalance: 235000.50,
-      );
-      expect(deval, isNotNull);
-      expect(deval!.isRevaluation, isFalse);
-      expect(deval.sourceId, '1846');
-      expect(deval.destinationId, '1907');
-      expect(deval.amount, '14999.50');
+        final ReconciliationPayload? deval =
+            AssetReconciliationService.buildPayload(
+              assetAccountId: '1846',
+              reconciliationAccountId: '1907',
+              currentBalance: 250000.00,
+              targetBalance: 235000.50,
+            );
+        expect(deval, isNotNull);
+        expect(deval!.isRevaluation, isFalse);
+        expect(deval.sourceId, '1846');
+        expect(deval.destinationId, '1907');
+        expect(deval.amount, '14999.50');
 
-      final ReconciliationPayload? noChange =
-          AssetReconciliationService.buildPayload(
-        assetAccountId: '1846',
-        reconciliationAccountId: '1907',
-        currentBalance: 250000.00,
-        targetBalance: 250000.001,
-      );
-      expect(noChange, isNull);
-    });
+        final ReconciliationPayload? noChange =
+            AssetReconciliationService.buildPayload(
+              assetAccountId: '1846',
+              reconciliationAccountId: '1907',
+              currentBalance: 250000.00,
+              targetBalance: 250000.001,
+            );
+        expect(noChange, isNull);
+      },
+    );
 
     test('buildWebReconcileUri strips /api and builds reconcile route', () {
       final Uri? uri = AssetReconciliationService.buildWebReconcileUri(
         Uri.parse('https://firefly.example.com/api'),
         '1846',
       );
-      expect(uri.toString(), 'https://firefly.example.com/accounts/reconcile/1846');
-      expect(AssetReconciliationService.buildWebReconcileUri(null, '1846'), isNull);
+      expect(
+        uri.toString(),
+        'https://firefly.example.com/accounts/reconcile/1846',
+      );
+      expect(
+        AssetReconciliationService.buildWebReconcileUri(null, '1846'),
+        isNull,
+      );
     });
   });
 }

@@ -31,12 +31,14 @@ class AssetReconciliationService {
   }) {
     if (reconciliationAccounts.isEmpty) return null;
 
-    final String assetCode =
-        (assetAccount.attributes.currencyCode ?? '').toUpperCase();
+    final String assetCode = (assetAccount.attributes.currencyCode ?? '')
+        .toUpperCase();
     final String assetCurrencyId = assetAccount.attributes.currencyId ?? '';
     final String assetNameLower = assetAccount.attributes.name.toLowerCase();
 
-    final List<AccountRead> sameCurrency = reconciliationAccounts.where((AccountRead r) {
+    final List<AccountRead> sameCurrency = reconciliationAccounts.where((
+      AccountRead r,
+    ) {
       final String rCode = (r.attributes.currencyCode ?? '').toUpperCase();
       final String rCurrencyId = r.attributes.currencyId ?? '';
       if (assetCode.isNotEmpty && rCode.isNotEmpty) {
@@ -71,10 +73,12 @@ class AssetReconciliationService {
     if (diff.abs() < 0.005) return null;
 
     final bool isRevaluation = diff > 0;
-    final String sourceId =
-        isRevaluation ? reconciliationAccountId : assetAccountId;
-    final String destinationId =
-        isRevaluation ? assetAccountId : reconciliationAccountId;
+    final String sourceId = isRevaluation
+        ? reconciliationAccountId
+        : assetAccountId;
+    final String destinationId = isRevaluation
+        ? assetAccountId
+        : reconciliationAccountId;
     final String amount = diff.abs().toStringAsFixed(decimalPlaces);
 
     return ReconciliationPayload(
@@ -125,12 +129,12 @@ class AssetReconciliationService {
   }) async {
     DateTime? latest;
     try {
-      final Response<TransactionArray> resp =
-          await api.v1AccountsIdTransactionsGet(
-        id: assetAccount.id,
-        limit: 50,
-        type: TransactionTypeFilter.all,
-      );
+      final Response<TransactionArray> resp = await api
+          .v1AccountsIdTransactionsGet(
+            id: assetAccount.id,
+            limit: 50,
+            type: TransactionTypeFilter.all,
+          );
       if (resp.isSuccessful && resp.body != null) {
         for (final TransactionRead tx in resp.body!.data) {
           for (final TransactionSplit split in tx.attributes.transactions) {
@@ -179,13 +183,7 @@ class AssetReconciliationService {
       throw Exception('El nuevo valor coincide con el saldo actual');
     }
 
-    final DateTime cleanDate = DateTime(
-      date.year,
-      date.month,
-      date.day,
-      12,
-      0,
-    );
+    final DateTime cleanDate = DateTime(date.year, date.month, date.day, 12, 0);
 
     final TransactionStore body = TransactionStore(
       errorIfDuplicateHash: false,

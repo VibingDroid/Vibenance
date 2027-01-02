@@ -56,19 +56,24 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     _currentBalance =
         double.tryParse(widget.account.attributes.currentBalance ?? '0') ?? 0.0;
 
-    final CurrencyRead defaultCurrency =
-        context.read<FireflyService>().defaultCurrency;
+    final CurrencyRead defaultCurrency = context
+        .read<FireflyService>()
+        .defaultCurrency;
     _currency = CurrencyRead(
       id: widget.account.attributes.currencyId ?? defaultCurrency.id,
       type: 'currencies',
       attributes: CurrencyProperties(
-        code: widget.account.attributes.currencyCode ??
+        code:
+            widget.account.attributes.currencyCode ??
             defaultCurrency.attributes.code,
-        name: widget.account.attributes.currencyName ??
+        name:
+            widget.account.attributes.currencyName ??
             defaultCurrency.attributes.name,
-        symbol: widget.account.attributes.currencySymbol ??
+        symbol:
+            widget.account.attributes.currencySymbol ??
             defaultCurrency.attributes.symbol,
-        decimalPlaces: widget.account.attributes.currencyDecimalPlaces ??
+        decimalPlaces:
+            widget.account.attributes.currencyDecimalPlaces ??
             defaultCurrency.attributes.decimalPlaces,
       ),
     );
@@ -138,17 +143,18 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     });
     try {
       final FireflyIii api = context.read<FireflyService>().api;
-      final List<dynamic> results = await Future.wait<dynamic>(<Future<dynamic>>[
-        AssetReconciliationService.findReconciliationAccount(
-          api: api,
-          assetAccount: widget.account,
-        ),
-        AssetReconciliationService.detectLastValuationDate(
-          api: api,
-          assetAccount: widget.account,
-        ),
-        IneIpvService.loadPreferences(widget.account.id),
-      ]);
+      final List<dynamic> results =
+          await Future.wait<dynamic>(<Future<dynamic>>[
+            AssetReconciliationService.findReconciliationAccount(
+              api: api,
+              assetAccount: widget.account,
+            ),
+            AssetReconciliationService.detectLastValuationDate(
+              api: api,
+              assetAccount: widget.account,
+            ),
+            IneIpvService.loadPreferences(widget.account.id),
+          ]);
 
       final AccountRead? reconcilAcc = results[0] as AccountRead?;
       final DateTime lastDate = results[1] as DateTime;
@@ -459,9 +465,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                   decoration: BoxDecoration(
                     color: diffColor.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: diffColor.withValues(alpha: 0.3),
-                    ),
+                    border: Border.all(color: diffColor.withValues(alpha: 0.3)),
                   ),
                   child: Row(
                     children: <Widget>[
@@ -531,9 +535,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                           'Índice oficial de precios de vivienda por CCAA',
                         ),
                         trailing: Icon(
-                          _showIpvPanel
-                              ? Icons.expand_less
-                              : Icons.expand_more,
+                          _showIpvPanel ? Icons.expand_less : Icons.expand_more,
                         ),
                         onTap: () {
                           setState(() => _showIpvPanel = !_showIpvPanel);
@@ -561,9 +563,9 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                                     .map(
                                       (IpvRegion r) =>
                                           DropdownMenuItem<IpvRegion>(
-                                        value: r,
-                                        child: Text(r.name),
-                                      ),
+                                            value: r,
+                                            child: Text(r.name),
+                                          ),
                                     )
                                     .toList(),
                                 onChanged: (IpvRegion? r) {
@@ -577,18 +579,20 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                               const SizedBox(height: 10),
                               Wrap(
                                 spacing: 6,
-                                children: IpvHousingType.values.map(
-                                  (IpvHousingType t) => ChoiceChip(
-                                    label: Text(t.label),
-                                    selected: _selectedHousingType == t,
-                                    onSelected: (_) {
-                                      setState(() {
-                                        _selectedHousingType = t;
-                                        _ipvEstimate = null;
-                                      });
-                                    },
-                                  ),
-                                ).toList(),
+                                children: IpvHousingType.values
+                                    .map(
+                                      (IpvHousingType t) => ChoiceChip(
+                                        label: Text(t.label),
+                                        selected: _selectedHousingType == t,
+                                        onSelected: (_) {
+                                          setState(() {
+                                            _selectedHousingType = t;
+                                            _ipvEstimate = null;
+                                          });
+                                        },
+                                      ),
+                                    )
+                                    .toList(),
                               ),
                               const SizedBox(height: 10),
                               InkWell(
@@ -684,10 +688,9 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  validator: (String? v) =>
-                      (v == null || v.trim().isEmpty)
-                          ? 'Introduce una descripción'
-                          : null,
+                  validator: (String? v) => (v == null || v.trim().isEmpty)
+                      ? 'Introduce una descripción'
+                      : null,
                 ),
                 const SizedBox(height: 12),
 
@@ -721,7 +724,8 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                     ),
                     const SizedBox(width: 8),
                     FilledButton.icon(
-                      onPressed: (_isSaving ||
+                      onPressed:
+                          (_isSaving ||
                               _isLoadingMeta ||
                               _reconciliationAccount == null ||
                               !hasDiff)
@@ -753,15 +757,13 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     );
   }
 
-  Widget _buildIpvResultCard(
-    BuildContext context,
-    IpvValuationEstimate est,
-  ) {
+  Widget _buildIpvResultCard(BuildContext context, IpvValuationEstimate est) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     final bool positive = est.variationPct >= 0;
-    final Color color =
-        positive ? FtColors.incomeOf(context) : FtColors.coralOf(context);
+    final Color color = positive
+        ? FtColors.incomeOf(context)
+        : FtColors.coralOf(context);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -802,9 +804,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
           if (est.usedNearestBase)
             Text(
               'Trimestre exacto no disponible; usando ${est.basePoint.label} como base.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: cs.tertiary,
-              ),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.tertiary),
             ),
           const SizedBox(height: 8),
           Row(
@@ -869,10 +869,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
               Icon(icon, color: color, size: 20),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  text,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                child: Text(text, style: Theme.of(context).textTheme.bodySmall),
               ),
             ],
           ),
@@ -881,14 +878,8 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
             mainAxisAlignment: MainAxisAlignment.end,
             children: <Widget>[
               if (secondaryLabel != null && onSecondary != null)
-                TextButton(
-                  onPressed: onSecondary,
-                  child: Text(secondaryLabel),
-                ),
-              FilledButton.tonal(
-                onPressed: onAction,
-                child: Text(actionLabel),
-              ),
+                TextButton(onPressed: onSecondary, child: Text(secondaryLabel)),
+              FilledButton.tonal(onPressed: onAction, child: Text(actionLabel)),
             ],
           ),
         ],

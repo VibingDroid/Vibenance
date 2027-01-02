@@ -288,10 +288,7 @@ class IneIpvService {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? rCode = prefs.getString('$_prefRegionPrefix$accountId');
     final String? tKey = prefs.getString('$_prefTypePrefix$accountId');
-    return (
-      region: regionByCode(rCode),
-      type: IpvHousingType.fromKey(tKey),
-    );
+    return (region: regionByCode(rCode), type: IpvHousingType.fromKey(tKey));
   }
 
   static Future<void> savePreferences(
@@ -358,7 +355,10 @@ class IneIpvService {
     try {
       final Uri uri = Uri.parse('$_baseUrl/$seriesCode?nult=$nult');
       final http.Response response = await httpClient
-          .get(uri, headers: const <String, String>{'Accept': 'application/json'})
+          .get(
+            uri,
+            headers: const <String, String>{'Accept': 'application/json'},
+          )
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) {
@@ -422,13 +422,16 @@ class IneIpvService {
     }
 
     final IpvQuarterPoint latestPoint = sorted.last;
-    final double ratio =
-        basePoint.value > 0 ? (latestPoint.value / basePoint.value) : 1.0;
+    final double ratio = basePoint.value > 0
+        ? (latestPoint.value / basePoint.value)
+        : 1.0;
     final double variationPct = (ratio - 1.0) * 100.0;
-    final double estimatedValue =
-        double.parse((baseValue * ratio).toStringAsFixed(2));
-    final double diffAmount =
-        double.parse((estimatedValue - baseValue).toStringAsFixed(2));
+    final double estimatedValue = double.parse(
+      (baseValue * ratio).toStringAsFixed(2),
+    );
+    final double diffAmount = double.parse(
+      (estimatedValue - baseValue).toStringAsFixed(2),
+    );
 
     return IpvValuationEstimate(
       region: region,

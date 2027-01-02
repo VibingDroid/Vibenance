@@ -216,7 +216,8 @@ class _AccountTXpageState extends State<AccountTXpage> {
   Future<void> _openReconcile() async {
     final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (BuildContext context) => ReconcileAssetDialog(account: _account),
+      builder: (BuildContext context) =>
+          ReconcileAssetDialog(account: _account),
     );
     if ((ok ?? false) && mounted) {
       try {
