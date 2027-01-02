@@ -19,6 +19,8 @@ import 'package:vibenance/pages/recap.dart';
 import 'package:vibenance/services/financial_recap_service.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
+import 'package:vibenance/utils/finance_insights.dart';
+import 'package:vibenance/widgets/bank_logo_badge.dart';
 
 /// Cuenta simplificada para la pantalla de inicio.
 class _Account {
@@ -27,6 +29,7 @@ class _Account {
     required this.name,
     required this.balance,
     required this.role,
+    this.iban,
     this.includeNetWorth = true,
     this.isCreditLiability = false,
     this.isLiability = false,
@@ -37,6 +40,7 @@ class _Account {
   final String name;
   final double balance;
   final String role;
+  final String? iban;
   final bool includeNetWorth;
   final bool isCreditLiability;
   final bool isLiability;
@@ -48,6 +52,7 @@ class _Account {
     'name': name,
     'balance': balance,
     'role': role,
+    if (iban != null) 'iban': iban,
     'includeNetWorth': includeNetWorth,
     'isCreditLiability': isCreditLiability,
     'isLiability': isLiability,
@@ -59,6 +64,7 @@ class _Account {
     name: json['name'] as String? ?? '',
     balance: (json['balance'] as num?)?.toDouble() ?? 0.0,
     role: json['role'] as String? ?? '',
+    iban: json['iban'] as String?,
     includeNetWorth: json['includeNetWorth'] as bool? ?? true,
     isCreditLiability: json['isCreditLiability'] as bool? ?? false,
     isLiability: json['isLiability'] as bool? ?? false,
@@ -388,6 +394,7 @@ class _HomeSummaryState extends State<HomeSummary>
               name: name,
               balance: effectiveBal,
               role: a.attributes.accountRole?.value ?? '',
+              iban: a.attributes.iban,
               includeNetWorth: incNetWorth,
               isCreditLiability: isCreditLiability,
               isLiability: isLiab,
@@ -407,6 +414,9 @@ class _HomeSummaryState extends State<HomeSummary>
         for (final ChartDataSet item in chartItems) {
           final String label = item.label ?? '';
           if (includeInNetWorth[label] != true) {
+            continue;
+          }
+          if (activeByName[label] != true) {
             continue;
           }
           if (isAssetByName[label] != true) {
@@ -597,13 +607,6 @@ class _HomeSummaryState extends State<HomeSummary>
     await _future;
   }
 
-  IconData _roleIcon(String role) => switch (role) {
-    'savingAsset' => Icons.savings,
-    'cashWalletAsset' => Icons.account_balance_wallet,
-    'ccAsset' => Icons.credit_card,
-    _ => Icons.account_balance,
-  };
-
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -641,6 +644,8 @@ class _HomeSummaryState extends State<HomeSummary>
                 income: data.income,
                 expense: data.expense,
                 history: data.history,
+                piggySavedTotal: data.piggySavedTotal,
+                billsPendingTotal: data.billsPendingTotal,
               ),
               const SizedBox(height: 16),
               Padding(
@@ -663,14 +668,15 @@ class _HomeSummaryState extends State<HomeSummary>
                           color: Theme.of(context).colorScheme.outline,
                         ),
                       ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: Theme.of(
-                            context,
-                          ).colorScheme.secondary.withValues(alpha: 0.14),
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.secondary,
-                          child: Icon(_roleIcon(data.accounts[i].role)),
+                        leading: BankLogoBadge(
+                          accountName: data.accounts[i].name,
+                          iban: data.accounts[i].iban,
+                          type: data.accounts[i].isLiability
+                              ? ShortAccountTypeProperty.liability
+                              : (data.accounts[i].role == 'cashWalletAsset'
+                                    ? ShortAccountTypeProperty.cash
+                                    : ShortAccountTypeProperty.asset),
+                          size: 40,
                         ),
                         title: Text(
                           data.accounts[i].name,
@@ -1043,11 +1049,15 @@ class _PatrimonyCard extends StatelessWidget {
     required this.income,
     required this.expense,
     this.history = const <double>[],
+    this.piggySavedTotal = 0.0,
+    this.billsPendingTotal = 0.0,
   });
   final double total;
   final double income;
   final double expense;
   final List<double> history;
+  final double piggySavedTotal;
+  final double billsPendingTotal;
 
   @override
   Widget build(BuildContext context) {
@@ -1055,6 +1065,13 @@ class _PatrimonyCard extends StatelessWidget {
         .read<FireflyService>()
         .defaultCurrency;
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final MonthPulseMetrics pulse = computeMonthPulse(
+      total: total,
+      income: income,
+      expense: expense,
+      piggySavedTotal: piggySavedTotal,
+      billsPendingTotal: billsPendingTotal,
+    );
     final bool isPositive = history.length >= 2
         ? history.last >= history.first
         : (history.isNotEmpty ? history.last >= 0 : true);
@@ -1187,7 +1204,35 @@ class _PatrimonyCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  if (pulse.hasCommittedFunds) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: <Widget>[
+                        const Icon(
+                          Icons.account_balance_wallet_outlined,
+                          size: 13,
+                          color: Colors.white70,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            'Libre real: ${currency.fmt(pulse.freeAvailable, context: context)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall!
+                                .copyWith(
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 16),
                   Row(
                     children: <Widget>[
                       _stat(
@@ -1253,6 +1298,69 @@ class _PatrimonyCard extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (income > 0 || expense > 0) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(
+                          FtTheme.radiusSmall,
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                pulse.netMonth >= 0
+                                    ? Icons.trending_up_rounded
+                                    : Icons.trending_down_rounded,
+                                size: 15,
+                                color: pulse.netMonth >= 0
+                                    ? FtColors.incomeLight
+                                    : const Color(0xFFFFB4AB),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Mes: ${pulse.netMonth >= 0 ? '+' : '-'}${currency.fmt(pulse.netMonth.abs(), context: context)}'
+                                '${pulse.savingsRatePct != null ? ' (${pulse.savingsRatePct!.round()}%)' : ''}',
+                                style: Theme.of(context).textTheme.bodySmall!
+                                    .copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ],
+                          ),
+                          if (expense > 0)
+                            Text(
+                              'Ritmo ${currency.fmt(pulse.dailySpendAvg, context: context)}/d · Proy. ${currency.fmt(pulse.projectedMonthExpense, context: context)}',
+                              style: Theme.of(context).textTheme.bodySmall!
+                                  .copyWith(
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                    fontWeight: FontWeight.w500,
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

@@ -316,6 +316,7 @@ class AppUpdater {
     required AppUpdateInfo updateInfo,
   }) async {
     if (!await isSelfUpdateAllowed()) return;
+    if (!context.mounted) return;
 
     await showDialog<void>(
       context: context,

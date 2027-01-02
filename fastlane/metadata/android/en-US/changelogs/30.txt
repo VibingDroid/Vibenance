@@ -1,0 +1,4 @@
+- New monthly pulse on Home: real available balance (after piggy banks and pending bills), net monthly savings rate, and end-of-month spend projection.
+- Instant results summary bar in Search (total expenses, incomes, and net).
+- Official bank logos on Home accounts list.
+- Fixes for transfer signs, uncategorized filter, quick recategorization, and net worth sparkline consistency.

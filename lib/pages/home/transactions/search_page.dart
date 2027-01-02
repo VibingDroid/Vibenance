@@ -13,10 +13,12 @@ import 'package:vibenance/pages/home/transactions/widgets/amount_filter_sheet.da
 import 'package:vibenance/pages/home/transactions/widgets/budget_filter_sheet.dart';
 import 'package:vibenance/pages/home/transactions/widgets/categories_filter_sheet.dart';
 import 'package:vibenance/pages/home/transactions/widgets/date_filter_sheet.dart';
+import 'package:vibenance/pages/transaction/budget_select.dart';
 import 'package:vibenance/pages/transaction/category_select.dart';
 import 'package:vibenance/pages/transaction_consult.dart';
 import 'package:vibenance/stock.dart';
 import 'package:vibenance/theme.dart';
+import 'package:vibenance/utils/finance_insights.dart';
 import 'package:vibenance/widgets/category_icon.dart';
 
 class TransactionsSearchPage extends StatefulWidget {
@@ -147,8 +149,11 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
       }
 
       if (_selectedCategories.length == 1) {
+        final CategoryRead cat = _selectedCategories.first;
         baseFilterParts.add(
-          "category_is:\"${_selectedCategories.first.attributes.name}\"",
+          cat.id == '-1'
+              ? 'category_is:""'
+              : 'category_is:"${cat.attributes.name}"',
         );
       }
 
@@ -235,14 +240,19 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
 
       // If multiple categories were selected, filter locally
       if (_selectedCategories.length > 1) {
+        final bool includeUncategorized = _selectedCategories.any(
+          (CategoryRead c) => c.id == '-1',
+        );
         final Set<String> catNames = _selectedCategories
+            .where((CategoryRead c) => c.id != '-1')
             .map((CategoryRead c) => c.attributes.name.toLowerCase())
             .toSet();
         transactions = transactions.where((TransactionRead tx) {
-          return tx.attributes.transactions.any(
-            (TransactionSplit s) =>
-                catNames.contains(s.categoryName?.toLowerCase()),
-          );
+          return tx.attributes.transactions.any((TransactionSplit s) {
+            final String? name = s.categoryName;
+            if (name == null || name.isEmpty) return includeUncategorized;
+            return catNames.contains(name.toLowerCase());
+          });
         }).toList();
       }
 
@@ -346,18 +356,37 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
     if (newCat != null && newCat != currentCat && mounted) {
       try {
         final FireflyIii api = context.read<FireflyService>().api;
+        final bool hasWithdrawal = item.attributes.transactions.any(
+          (TransactionSplit s) => s.type == TransactionTypeProperty.withdrawal,
+        );
+        final String? matchedBudget = hasWithdrawal
+            ? await findMatchingBudgetName(api, newCat)
+            : null;
         final List<TransactionSplitUpdate> splits = <TransactionSplitUpdate>[];
         for (int i = 0; i < item.attributes.transactions.length; i++) {
           final TransactionSplit s = item.attributes.transactions[i];
+          final String budgetName =
+              (s.type == TransactionTypeProperty.withdrawal &&
+                  matchedBudget != null)
+              ? matchedBudget
+              : (s.budgetName ?? '');
           splits.add(
             TransactionSplitUpdate(
               amount: s.amount,
+              billId: s.billId ?? '0',
+              budgetName: budgetName,
               description: s.description,
               categoryName: newCat,
               date: s.date,
               type: s.type,
               sourceId: s.sourceId,
               destinationId: s.destinationId,
+              foreignAmount: s.foreignCurrencyId != null
+                  ? s.foreignAmount ?? '0'
+                  : null,
+              foreignCurrencyId: s.foreignCurrencyId,
+              tags: s.tags ?? <String>[],
+              reconciled: s.reconciled ?? false,
               notes: s.notes,
               order: i,
               transactionJournalId: s.transactionJournalId,
@@ -603,6 +632,10 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
 
               const Divider(height: 1, thickness: 1),
 
+              // Instant Search Results Summary Strip
+              if (!_isLoading && _error == null && _results.isNotEmpty)
+                _buildSummaryStrip(context),
+
               // Results List
               Expanded(
                 child: _isLoading
@@ -771,6 +804,105 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
     );
   }
 
+  Widget _buildSummaryStrip(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool isDark = theme.brightness == Brightness.dark;
+    final CurrencyRead currency = context
+        .read<FireflyService>()
+        .defaultCurrency;
+    final SearchResultsSummary summary = computeSearchSummary(_results);
+    final String countLabel = summary.count >= 100
+        ? '${summary.count}+ mov.'
+        : '${summary.count} ${summary.count == 1 ? 'mov.' : 'movs.'}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? FtColors.surfaceDark : Colors.white,
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? FtColors.borderDark : const Color(0xFFE6ECF4),
+            width: 0.8,
+          ),
+        ),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: <Widget>[
+          Text(
+            countLabel,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: isDark ? FtColors.textMutedDark : FtColors.textMuted,
+            ),
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (summary.totalIncomes > 0)
+                Text(
+                  '+${currency.fmt(summary.totalIncomes, context: context)}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: FtColors.incomeOf(context),
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              if (summary.totalExpenses > 0)
+                Text(
+                  '-${currency.fmt(summary.totalExpenses, context: context)}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: FtColors.coralOf(context),
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              if (summary.totalIncomes > 0 && summary.totalExpenses > 0)
+                Text(
+                  'Neto ${summary.net >= 0 ? '+' : '-'}${currency.fmt(summary.net.abs(), context: context)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white70 : FtColors.navy,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              if (summary.totalIncomes == 0 &&
+                  summary.totalExpenses == 0 &&
+                  summary.totalTransfers > 0)
+                Text(
+                  'Traspasos ${currency.fmt(summary.totalTransfers, context: context)}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: FtColors.blueOf(context),
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildGroupedList(BuildContext context) {
     final Map<DateTime, List<TransactionRead>> groups =
         _groupTransactionsByDate(_results);
@@ -847,6 +979,8 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
                   : (double.tryParse(split.amount) ?? 0.0);
               final bool isIncome =
                   split.type == TransactionTypeProperty.deposit;
+              final bool isTransfer =
+                  split.type == TransactionTypeProperty.transfer;
 
               final CurrencyRead cur = CurrencyRead(
                 id: split.currencyId ?? "0",
@@ -968,13 +1102,22 @@ class _TransactionsSearchPageState extends State<TransactionsSearchPage> {
                         Text(
                           isIncome
                               ? "+${cur.fmt(amount.abs(), context: context)}"
-                              : "-${cur.fmt(amount.abs(), context: context)}",
+                              : (isTransfer
+                                    ? cur.fmt(amount.abs(), context: context)
+                                    : "-${cur.fmt(amount.abs(), context: context)}"),
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                             color: isIncome
                                 ? FtColors.incomeOf(context)
-                                : (isDark ? Colors.white : FtColors.navy),
+                                : (isTransfer
+                                      ? FtColors.blueOf(context)
+                                      : (isDark
+                                            ? Colors.white
+                                            : FtColors.navy)),
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
                           ),
                         ),
                         const SizedBox(width: 4),

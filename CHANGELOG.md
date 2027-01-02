@@ -2,6 +2,19 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.17] - 2027-01-02
+
+### Added
+- **Pulso del mes y Libre real en Inicio:** la tarjeta principal muestra ahora el saldo **Libre real** (descontando huchas activas y facturas pendientes del mes), el balance neto del mes con tasa de ahorro (%) y el ritmo diario con proyección de gasto a fin de mes.
+- **Resumen instantáneo en Búsqueda:** nueva barra resumen sobre los resultados de búsqueda con contador de movimientos, total de ingresos, total de gastos y balance neto en tiempo real.
+
+### Changed
+- **Logotipos bancarios en Inicio:** la lista *Tus cuentas* en Inicio utiliza ahora `BankLogoBadge` con detección por IBAN y nombre, unificando el diseño con Cuentas y Evolución.
+
+### Fixed
+- **Precisión en sparkline de patrimonio:** excluidas las cuentas inactivas de la serie histórica del sparkline para que coincida exactamente con el saldo total activo.
+- **Búsqueda y recategorización:** corregido el signo de los traspasos (sin `-` de gasto), el filtro de movimientos *Sin categoría* (`category_is:""`) y la recategorización rápida para conservar factura, etiquetas y sincronizar el presupuesto correspondiente.
+
 ## [1.0.16] - 2026-12-29
 
 ### Added
