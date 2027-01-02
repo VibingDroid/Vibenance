@@ -2,6 +2,11 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.19-beta.1] - 2027-01-02
+
+### Fixed
+- **Filtros en pantalla de Evolución:** el filtro por cuentas ahora se aplica correctamente en **Patrimonio Neto**, **Saldo** (incluyendo pasivos y tras recarga pull-to-refresh), **Flujo** y **Categorías**. El selector de filtros usa copia temporal hasta pulsar *Aplicar filtros*, añade scroll en cuentas y muestra chips activos eliminables con un toque.
+
 ## [1.0.18] - 2027-01-02
 
 ### Added

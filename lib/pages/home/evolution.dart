@@ -170,6 +170,26 @@ bool _isLiabilityAccount(AccountRead? acc) {
   return acc.isLiability;
 }
 
+/// Resuelve los nombres de cuenta correspondientes a los IDs seleccionados.
+Set<String> resolveSelectedAccountNames(
+  Set<String> selectedIds,
+  Map<String, AccountRead> accountsMap,
+) {
+  if (selectedIds.isEmpty) return const <String>{};
+  return accountsMap.values
+      .where((AccountRead acc) => selectedIds.contains(acc.id))
+      .map((AccountRead acc) => acc.attributes.name)
+      .toSet();
+}
+
+/// Convierte los IDs de cuentas seleccionados a enteros para endpoints de
+/// Firefly III que aceptan `accounts[]`.
+List<int>? parseSelectedAccountIntIds(Set<String> selectedIds) {
+  if (selectedIds.isEmpty) return null;
+  final List<int> ids = selectedIds.map(int.tryParse).whereType<int>().toList();
+  return ids.isEmpty ? null : ids;
+}
+
 /// Pantalla completa de Evolución y Análisis gráfico
 class HomeEvolution extends StatefulWidget {
   const HomeEvolution({super.key});
@@ -414,6 +434,12 @@ class _HomeEvolutionState extends State<HomeEvolution>
     ).wait;
     apiThrowErrorIfEmpty(resp, mounted ? context : null);
 
+    final Set<String> selectedNames = resolveSelectedAccountNames(
+      _selectedAccountIds,
+      accountsMap,
+    );
+    final bool hasAccountFilter = _selectedAccountIds.isNotEmpty;
+
     final Set<String> liabilityNames = <String>{};
     for (final AccountRead acc in accountsMap.values) {
       if (_isLiabilityAccount(acc)) {
@@ -428,6 +454,9 @@ class _HomeEvolutionState extends State<HomeEvolution>
 
     for (final ChartDataSet ds in datasets) {
       final String label = ds.label ?? '';
+      if (hasAccountFilter && !selectedNames.contains(label)) {
+        continue;
+      }
       final AccountRead? acc = accountsMap[label];
       final bool isLiability =
           _isLiabilityAccount(acc) ||
@@ -443,6 +472,11 @@ class _HomeEvolutionState extends State<HomeEvolution>
       entries.forEach((String dStr, dynamic val) {
         final DateTime? date = DateTime.tryParse(dStr);
         if (date == null) return;
+        final DateTime normalizedDate = DateTime(
+          date.year,
+          date.month,
+          date.day,
+        );
         final double rawV = double.tryParse(val.toString()) ?? 0;
         final double signedV = isLiability
             ? (acc?.attributes.liabilityDirection ==
@@ -453,13 +487,15 @@ class _HomeEvolutionState extends State<HomeEvolution>
         lastSignedVal = signedV;
 
         if (isLiability) {
-          signedLiabilityByDate[date] =
-              (signedLiabilityByDate[date] ?? 0) + signedV;
+          signedLiabilityByDate[normalizedDate] =
+              (signedLiabilityByDate[normalizedDate] ?? 0) + signedV;
         } else {
-          assetsByDate[date] = (assetsByDate[date] ?? 0) + signedV;
+          assetsByDate[normalizedDate] =
+              (assetsByDate[normalizedDate] ?? 0) + signedV;
         }
       });
-      if (_shouldIncludeInBreakdown(label, accountsMap, entries)) {
+      if (hasAccountFilter ||
+          _shouldIncludeInBreakdown(label, accountsMap, entries)) {
         latestBreakdown[label] = lastSignedVal;
       }
     }
@@ -486,11 +522,13 @@ class _HomeEvolutionState extends State<HomeEvolution>
     final bool rangeIncludesToday = endStr == _fmt(today);
 
     // Saldo actual en vivo para Patrimonio Neto:
-    // No se filtra por includeNetWorth. Se computan todas las cuentas activas.
+    // No se filtra por includeNetWorth. Se computan todas las cuentas activas
+    // (o únicamente las seleccionadas cuando hay filtro activo).
     double liveAssets = 0.0;
     double liveLiabilities = 0.0;
     for (final AccountRead acc in accountsMap.values) {
       if (!(acc.attributes.active ?? true)) continue;
+      if (hasAccountFilter && !_selectedAccountIds.contains(acc.id)) continue;
 
       final bool isLiability = _isLiabilityAccount(acc);
       final double rawBalance =
@@ -513,10 +551,13 @@ class _HomeEvolutionState extends State<HomeEvolution>
     if (rangeIncludesToday) {
       for (final AccountRead acc in accountsMap.values) {
         if (!(acc.attributes.active ?? true)) continue;
+        if (hasAccountFilter && !_selectedAccountIds.contains(acc.id)) continue;
         final String name = acc.attributes.name;
         final double rawBalance =
             double.tryParse(acc.attributes.currentBalance ?? '0') ?? 0.0;
-        if (latestBreakdown.containsKey(name) || rawBalance.abs() > 0.0001) {
+        if (hasAccountFilter ||
+            latestBreakdown.containsKey(name) ||
+            rawBalance.abs() > 0.0001) {
           final bool isLiability = _isLiabilityAccount(acc);
           final double liveVal = isLiability
               ? (acc.attributes.liabilityDirection ==
@@ -551,6 +592,20 @@ class _HomeEvolutionState extends State<HomeEvolution>
           ),
         );
       }
+    }
+
+    if (points.length == 1) {
+      final DateTime startDate =
+          DateTime.tryParse(startStr) ??
+          today.subtract(const Duration(days: 30));
+      points.insert(
+        0,
+        ChartDataPoint(
+          date: startDate,
+          value: points.first.value,
+          secondaryValue: points.first.secondaryValue,
+        ),
+      );
     }
 
     if (points.isEmpty) {
@@ -594,13 +649,7 @@ class _HomeEvolutionState extends State<HomeEvolution>
     String startStr,
     String endStr,
   ) async {
-    final Set<String> selectedNames = _selectedAccountIds.isNotEmpty
-        ? _availableAccounts
-              .where((AccountRead a) => _selectedAccountIds.contains(a.id))
-              .map((AccountRead a) => a.attributes.name)
-              .toSet()
-        : const <String>{};
-
+    final bool hasAccountFilter = _selectedAccountIds.isNotEmpty;
     final (
       Response<ChartLine> resp,
       Map<String, AccountRead> accountsMap,
@@ -611,11 +660,16 @@ class _HomeEvolutionState extends State<HomeEvolution>
         period: _preset == EvolutionPeriodPreset.oneMonth
             ? .value_1d
             : .value_1w,
-        preselected: .assets,
+        preselected: hasAccountFilter ? .all : .assets,
       ),
       _fetchAccountsMap(api),
     ).wait;
     apiThrowErrorIfEmpty(resp, mounted ? context : null);
+
+    final Set<String> selectedNames = resolveSelectedAccountNames(
+      _selectedAccountIds,
+      accountsMap,
+    );
 
     final List<ChartDataSet> datasets = resp.body ?? <ChartDataSet>[];
     final Map<DateTime, double> totalByDate = <DateTime, double>{};
@@ -627,14 +681,16 @@ class _HomeEvolutionState extends State<HomeEvolution>
       final String label = ds.label ?? '';
       final AccountRead? acc = accountsMap[label];
 
-      if (selectedNames.isNotEmpty && !selectedNames.contains(label)) {
+      if (hasAccountFilter && !selectedNames.contains(label)) {
         continue;
       }
       // Cuando no se seleccionan cuentas individualmente, el Saldo Agregado
       // solo incluye cuentas activas marcadas con includeNetWorth == true.
-      if (selectedNames.isEmpty && !(acc?.attributes.includeNetWorth ?? true)) {
+      if (!hasAccountFilter && !(acc?.attributes.includeNetWorth ?? true)) {
         continue;
       }
+      final bool isLiability =
+          _isLiabilityAccount(acc) || ds.type == 'liability';
       final Map<String, dynamic> entries = (ds.entries is Map<String, dynamic>)
           ? (ds.entries as Map<String, dynamic>)
           : <String, dynamic>{};
@@ -647,11 +703,19 @@ class _HomeEvolutionState extends State<HomeEvolution>
           date.month,
           date.day,
         );
-        final double v = double.tryParse(val.toString()) ?? 0;
-        totalByDate[normalizedDate] = (totalByDate[normalizedDate] ?? 0) + v;
-        lastVal = v;
+        final double rawV = double.tryParse(val.toString()) ?? 0;
+        final double signedV = isLiability
+            ? (acc?.attributes.liabilityDirection ==
+                      LiabilityDirectionProperty.credit
+                  ? rawV.abs()
+                  : (rawV < 0 ? rawV : -rawV.abs()))
+            : rawV;
+        totalByDate[normalizedDate] =
+            (totalByDate[normalizedDate] ?? 0) + signedV;
+        lastVal = signedV;
       });
-      if (_shouldIncludeInBreakdown(label, accountsMap, entries)) {
+      if (hasAccountFilter ||
+          _shouldIncludeInBreakdown(label, accountsMap, entries)) {
         breakdown[label] = lastVal;
       }
     }
@@ -678,13 +742,21 @@ class _HomeEvolutionState extends State<HomeEvolution>
     double liveBalance = 0.0;
     for (final AccountRead acc in accountsMap.values) {
       if (!(acc.attributes.active ?? true)) continue;
-      if (selectedNames.isNotEmpty) {
-        if (!selectedNames.contains(acc.attributes.name)) continue;
+      if (hasAccountFilter) {
+        if (!_selectedAccountIds.contains(acc.id)) continue;
         liveBalance += acc.signedNetBalance;
+        if (rangeIncludesToday) {
+          breakdown[acc.attributes.name] = acc.signedNetBalance;
+        }
       } else {
         if (!(acc.attributes.includeNetWorth ?? true)) continue;
         if (acc.attributes.type != ShortAccountTypeProperty.asset) continue;
         liveBalance += acc.signedNetBalance;
+        if (rangeIncludesToday &&
+            (breakdown.containsKey(acc.attributes.name) ||
+                acc.signedNetBalance.abs() > 0.0001)) {
+          breakdown[acc.attributes.name] = acc.signedNetBalance;
+        }
       }
     }
 
@@ -764,30 +836,42 @@ class _HomeEvolutionState extends State<HomeEvolution>
       count: monthsCount + 1,
     );
 
-    final List<({PeriodBucket bucket, double income, double expense})>
-    results = await Future.wait(
-      buckets.map((PeriodBucket b) async {
-        final (
-          Response<InsightTotal> respInc,
-          Response<InsightTotal> respExp,
-        ) = await (
-          api.v1InsightIncomeTotalGet(start: _fmt(b.start), end: _fmt(b.end)),
-          api.v1InsightExpenseTotalGet(start: _fmt(b.start), end: _fmt(b.end)),
-        ).wait;
-
-        double inc = 0;
-        for (final InsightTotalEntry e
-            in respInc.body ?? <InsightTotalEntry>[]) {
-          inc += (e.differenceFloat ?? 0).abs();
-        }
-        double exp = 0;
-        for (final InsightTotalEntry e
-            in respExp.body ?? <InsightTotalEntry>[]) {
-          exp += (e.differenceFloat ?? 0).abs();
-        }
-        return (bucket: b, income: inc, expense: exp);
-      }),
+    final List<int>? accountIds = parseSelectedAccountIntIds(
+      _selectedAccountIds,
     );
+
+    final List<({PeriodBucket bucket, double income, double expense})> results =
+        await Future.wait(
+          buckets.map((PeriodBucket b) async {
+            final (
+              Response<InsightTotal> respInc,
+              Response<InsightTotal> respExp,
+            ) = await (
+              api.v1InsightIncomeTotalGet(
+                start: _fmt(b.start),
+                end: _fmt(b.end),
+                accounts: accountIds,
+              ),
+              api.v1InsightExpenseTotalGet(
+                start: _fmt(b.start),
+                end: _fmt(b.end),
+                accounts: accountIds,
+              ),
+            ).wait;
+
+            double inc = 0;
+            for (final InsightTotalEntry e
+                in respInc.body ?? <InsightTotalEntry>[]) {
+              inc += (e.differenceFloat ?? 0).abs();
+            }
+            double exp = 0;
+            for (final InsightTotalEntry e
+                in respExp.body ?? <InsightTotalEntry>[]) {
+              exp += (e.differenceFloat ?? 0).abs();
+            }
+            return (bucket: b, income: inc, expense: exp);
+          }),
+        );
 
     double totalIncome = 0;
     double totalExpense = 0;
@@ -833,6 +917,7 @@ class _HomeEvolutionState extends State<HomeEvolution>
     final Response<InsightGroup> resp = await api.v1InsightExpenseCategoryGet(
       start: startStr,
       end: endStr,
+      accounts: parseSelectedAccountIntIds(_selectedAccountIds),
     );
     apiThrowErrorIfEmpty(resp, mounted ? context : null);
 
@@ -876,6 +961,10 @@ class _HomeEvolutionState extends State<HomeEvolution>
   Future<void> _openFiltersSheet() async {
     await _ensureFilterOptions();
     if (!mounted) return;
+    final Set<String> tempAccountIds = Set<String>.from(_selectedAccountIds);
+    final Set<String> tempCategoryNames = Set<String>.from(
+      _selectedCategoryNames,
+    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -900,8 +989,8 @@ class _HomeEvolutionState extends State<HomeEvolution>
                         TextButton(
                           onPressed: () {
                             setModalState(() {
-                              _selectedAccountIds.clear();
-                              _selectedCategoryNames.clear();
+                              tempAccountIds.clear();
+                              tempCategoryNames.clear();
                             });
                           },
                           child: const Text('Limpiar'),
@@ -910,35 +999,40 @@ class _HomeEvolutionState extends State<HomeEvolution>
                     ),
                     const Divider(),
                     Text(
-                      'Cuentas para Saldo / Patrimonio:',
+                      'Filtrar por cuentas:',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: _availableAccounts.map((AccountRead a) {
-                        final bool isSel = _selectedAccountIds.contains(a.id);
-                        return FilterChip(
-                          avatar: BankLogoBadge(
-                            accountName: a.attributes.name,
-                            iban: a.attributes.iban,
-                            type: a.attributes.type,
-                            size: 20,
-                          ),
-                          label: Text(a.attributes.name),
-                          selected: isSel,
-                          onSelected: (bool sel) {
-                            setModalState(() {
-                              if (sel) {
-                                _selectedAccountIds.add(a.id);
-                              } else {
-                                _selectedAccountIds.remove(a.id);
-                              }
-                            });
-                          },
-                        );
-                      }).toList(),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 200),
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: _availableAccounts.map((AccountRead a) {
+                            final bool isSel = tempAccountIds.contains(a.id);
+                            return FilterChip(
+                              avatar: BankLogoBadge(
+                                accountName: a.attributes.name,
+                                iban: a.attributes.iban,
+                                type: a.attributes.type,
+                                size: 20,
+                              ),
+                              label: Text(a.attributes.name),
+                              selected: isSel,
+                              onSelected: (bool sel) {
+                                setModalState(() {
+                                  if (sel) {
+                                    tempAccountIds.add(a.id);
+                                  } else {
+                                    tempAccountIds.remove(a.id);
+                                  }
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -954,18 +1048,16 @@ class _HomeEvolutionState extends State<HomeEvolution>
                           runSpacing: 4,
                           children: _availableCategories.map((CategoryRead c) {
                             final String name = c.attributes.name;
-                            final bool isSel = _selectedCategoryNames.contains(
-                              name,
-                            );
+                            final bool isSel = tempCategoryNames.contains(name);
                             return FilterChip(
                               label: Text(name),
                               selected: isSel,
                               onSelected: (bool sel) {
                                 setModalState(() {
                                   if (sel) {
-                                    _selectedCategoryNames.add(name);
+                                    tempCategoryNames.add(name);
                                   } else {
-                                    _selectedCategoryNames.remove(name);
+                                    tempCategoryNames.remove(name);
                                   }
                                 });
                               },
@@ -979,6 +1071,12 @@ class _HomeEvolutionState extends State<HomeEvolution>
                       width: double.infinity,
                       child: FilledButton(
                         onPressed: () {
+                          _selectedAccountIds
+                            ..clear()
+                            ..addAll(tempAccountIds);
+                          _selectedCategoryNames
+                            ..clear()
+                            ..addAll(tempCategoryNames);
                           Navigator.pop(ctx);
                           _refresh();
                         },
@@ -1143,6 +1241,51 @@ class _HomeEvolutionState extends State<HomeEvolution>
                 });
               },
             ),
+            if (_selectedAccountIds.isNotEmpty ||
+                _selectedCategoryNames.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: <Widget>[
+                  ..._selectedAccountIds.map((String id) {
+                    final AccountRead? acc = _availableAccounts
+                        .firstWhereOrNull((AccountRead a) => a.id == id);
+                    final String label = acc?.attributes.name ?? 'Cuenta #$id';
+                    return InputChip(
+                      label: Text(label, style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      onDeleted: () {
+                        _selectedAccountIds.remove(id);
+                        _refresh();
+                      },
+                    );
+                  }),
+                  ..._selectedCategoryNames.map((String name) {
+                    return InputChip(
+                      label: Text(name, style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      onDeleted: () {
+                        _selectedCategoryNames.remove(name);
+                        _refresh();
+                      },
+                    );
+                  }),
+                  ActionChip(
+                    label: const Text(
+                      'Limpiar',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      _selectedAccountIds.clear();
+                      _selectedCategoryNames.clear();
+                      _refresh();
+                    },
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
 
             // Bloque de datos y gráfico

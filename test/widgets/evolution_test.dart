@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart'
+    show AccountProperties, AccountRead, ShortAccountTypeProperty;
 import 'package:vibenance/pages/home/evolution.dart';
 import 'package:vibenance/settings.dart';
 
@@ -135,6 +137,64 @@ void main() {
       expect(range!.min, lessThan(12345.0));
       expect(range.max, greaterThan(12345.0));
       expect((range.min + range.max) / 2, equals(12345.0));
+    });
+  });
+
+  group('Evolution Filter Helpers Tests', () {
+    AccountRead makeAccount(
+      String id,
+      String name,
+      ShortAccountTypeProperty type, {
+      bool includeNetWorth = true,
+    }) {
+      return AccountRead(
+        id: id,
+        type: 'accounts',
+        attributes: AccountProperties(
+          name: name,
+          type: type,
+          includeNetWorth: includeNetWorth,
+        ),
+      );
+    }
+
+    test(
+      'resolveSelectedAccountNames resolves assets and liabilities by id',
+      () {
+        final Map<String, AccountRead> accountsMap = <String, AccountRead>{
+          'Ford Focus': makeAccount(
+            '1908',
+            'Ford Focus',
+            ShortAccountTypeProperty.asset,
+            includeNetWorth: false,
+          ),
+          'Hipoteca BBVA': makeAccount(
+            '42',
+            'Hipoteca BBVA',
+            ShortAccountTypeProperty.liabilities,
+          ),
+          'BBVA': makeAccount('1', 'BBVA', ShortAccountTypeProperty.asset),
+        };
+
+        expect(
+          resolveSelectedAccountNames(<String>{'1908', '42'}, accountsMap),
+          equals(<String>{'Ford Focus', 'Hipoteca BBVA'}),
+        );
+        expect(resolveSelectedAccountNames(<String>{}, accountsMap), isEmpty);
+        expect(
+          resolveSelectedAccountNames(<String>{'9999'}, accountsMap),
+          isEmpty,
+        );
+      },
+    );
+
+    test('parseSelectedAccountIntIds parses valid numeric ids only', () {
+      expect(parseSelectedAccountIntIds(<String>{}), isNull);
+      expect(parseSelectedAccountIntIds(<String>{'abc'}), isNull);
+      expect(
+        parseSelectedAccountIntIds(<String>{'1908', '42', 'invalid'}),
+        containsAll(<int>[1908, 42]),
+      );
     });
   });
 }
