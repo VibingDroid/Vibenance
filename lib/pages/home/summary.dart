@@ -214,6 +214,8 @@ class _SummaryData {
     this.recurringPendingTransfer = 0.0,
     this.recurringMatchedCount = 0,
     this.recurringPendingCount = 0,
+    this.budgetLimitTotal = 0.0,
+    this.budgetSpentTotal = 0.0,
   });
   final List<_Account> accounts;
   final double income;
@@ -233,6 +235,12 @@ class _SummaryData {
   final double recurringPendingTransfer;
   final int recurringMatchedCount;
   final int recurringPendingCount;
+  final double budgetLimitTotal;
+  final double budgetSpentTotal;
+
+  double get budgetRemaining => budgetLimitTotal > budgetSpentTotal
+      ? budgetLimitTotal - budgetSpentTotal
+      : 0.0;
 
   double get total => accounts
       .where((_Account c) => c.active && c.includeNetWorth && !c.isLiability)
@@ -259,6 +267,8 @@ class _SummaryData {
     'recurringPendingTransfer': recurringPendingTransfer,
     'recurringMatchedCount': recurringMatchedCount,
     'recurringPendingCount': recurringPendingCount,
+    'budgetLimitTotal': budgetLimitTotal,
+    'budgetSpentTotal': budgetSpentTotal,
   };
 
   factory _SummaryData.fromJson(Map<String, dynamic> json) => _SummaryData(
@@ -308,6 +318,8 @@ class _SummaryData {
         (json['recurringMatchedCount'] as num?)?.toInt() ?? 0,
     recurringPendingCount:
         (json['recurringPendingCount'] as num?)?.toInt() ?? 0,
+    budgetLimitTotal: (json['budgetLimitTotal'] as num?)?.toDouble() ?? 0.0,
+    budgetSpentTotal: (json['budgetSpentTotal'] as num?)?.toDouble() ?? 0.0,
   );
 }
 
@@ -733,6 +745,29 @@ class _HomeSummaryState extends State<HomeSummary>
         }
       } catch (_) {}
 
+      double budgetLimitTotal = 0.0;
+      double budgetSpentTotal = 0.0;
+      try {
+        final String monthEndStr = DateFormat(
+          'yyyy-MM-dd',
+          'en_US',
+        ).format(DateTime(now.year, now.month + 1, 0));
+        final (
+          Response<BudgetArray> respBudgets,
+          Response<BudgetLimitArray> respBudgetLimits,
+        ) = await (
+          api.v1BudgetsGet(start: start, end: monthEndStr, limit: 100),
+          api.v1BudgetLimitsGet(start: start, end: monthEndStr),
+        ).wait;
+        final MonthlyBudgetTotals budgetTotals = computeMonthlyBudgetTotals(
+          budgets: respBudgets.body?.data ?? <BudgetRead>[],
+          limits: respBudgetLimits.body?.data ?? <BudgetLimitRead>[],
+          currencyId: currency.id,
+        );
+        budgetLimitTotal = budgetTotals.limitTotal;
+        budgetSpentTotal = budgetTotals.spentTotal;
+      } catch (_) {}
+
       final _SummaryData result = _SummaryData(
         accounts: accounts,
         income: sum(incomeR.body),
@@ -752,6 +787,8 @@ class _HomeSummaryState extends State<HomeSummary>
         recurringPendingTransfer: recurringPendingTransfer,
         recurringMatchedCount: recurringMatchedCount,
         recurringPendingCount: recurringPendingCount,
+        budgetLimitTotal: budgetLimitTotal,
+        budgetSpentTotal: budgetSpentTotal,
       );
 
       unawaited(
@@ -815,6 +852,8 @@ class _HomeSummaryState extends State<HomeSummary>
                 billsPendingTotal: data.billsPendingTotal,
                 recurringPendingIncome: data.recurringPendingIncome,
                 recurringPendingExpense: data.recurringPendingExpense,
+                budgetLimitTotal: data.budgetLimitTotal,
+                budgetSpentTotal: data.budgetSpentTotal,
               ),
               const SizedBox(height: 16),
               Padding(
@@ -1094,6 +1133,13 @@ class _HomeSummaryState extends State<HomeSummary>
                                 label:
                                     'Traspasos ${currency.fmt(data.recurringPendingTransfer, context: context)}',
                                 color: FtColors.transferOf(context),
+                              ),
+                            if (data.budgetRemaining > 0.005)
+                              _ForecastChip(
+                                icon: Icons.pie_chart_outline_rounded,
+                                label:
+                                    'Presupuesto rest. -${currency.fmt(data.budgetRemaining, context: context)}',
+                                color: Theme.of(context).colorScheme.primary,
                               ),
                             if (data.recurringPendingCount == 0 &&
                                 data.recurringMatchedCount > 0)
@@ -1426,6 +1472,8 @@ class _PatrimonyCard extends StatelessWidget {
     this.billsPendingTotal = 0.0,
     this.recurringPendingIncome = 0.0,
     this.recurringPendingExpense = 0.0,
+    this.budgetLimitTotal = 0.0,
+    this.budgetSpentTotal = 0.0,
   });
   final double total;
   final double income;
@@ -1435,6 +1483,8 @@ class _PatrimonyCard extends StatelessWidget {
   final double billsPendingTotal;
   final double recurringPendingIncome;
   final double recurringPendingExpense;
+  final double budgetLimitTotal;
+  final double budgetSpentTotal;
 
   @override
   Widget build(BuildContext context) {
@@ -1450,6 +1500,8 @@ class _PatrimonyCard extends StatelessWidget {
       billsPendingTotal: billsPendingTotal,
       recurringPendingIncome: recurringPendingIncome,
       recurringPendingExpense: recurringPendingExpense,
+      budgetLimitTotal: budgetLimitTotal,
+      budgetSpentTotal: budgetSpentTotal,
     );
     final bool isPositive = history.length >= 2
         ? history.last >= history.first
@@ -1679,7 +1731,7 @@ class _PatrimonyCard extends StatelessWidget {
                   ),
                   if (income > 0 ||
                       expense > 0 ||
-                      pulse.hasRecurringForecast) ...<Widget>[
+                      pulse.hasMonthForecast) ...<Widget>[
                     const SizedBox(height: 10),
                     Container(
                       width: double.infinity,
@@ -1726,7 +1778,7 @@ class _PatrimonyCard extends StatelessWidget {
                               ),
                             ],
                           ),
-                          if (pulse.hasRecurringForecast)
+                          if (pulse.hasMonthForecast)
                             Text(
                               'Proy. mes: ${pulse.projectedEndOfMonthNet >= 0 ? '+' : '-'}${currency.fmt(pulse.projectedEndOfMonthNet.abs(), context: context)} · Fin mes ${currency.fmt(pulse.projectedEndOfMonthBalance, context: context)}',
                               style: Theme.of(context).textTheme.bodySmall!

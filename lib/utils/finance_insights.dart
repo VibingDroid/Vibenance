@@ -13,11 +13,16 @@ class MonthPulseMetrics {
     required this.hasCommittedFunds,
     this.recurringPendingIncome = 0.0,
     this.recurringPendingExpense = 0.0,
+    this.budgetLimitTotal = 0.0,
+    this.budgetSpentTotal = 0.0,
+    this.budgetRemainingExpense = 0.0,
+    this.projectedRemainingExpense = 0.0,
     this.projectedMonthIncome = 0.0,
     this.projectedMonthExpenseWithForecast = 0.0,
     this.projectedEndOfMonthNet = 0.0,
     this.projectedEndOfMonthBalance = 0.0,
     this.hasRecurringForecast = false,
+    this.hasBudgetForecast = false,
   });
 
   final double netMonth;
@@ -30,11 +35,99 @@ class MonthPulseMetrics {
   final bool hasCommittedFunds;
   final double recurringPendingIncome;
   final double recurringPendingExpense;
+  final double budgetLimitTotal;
+  final double budgetSpentTotal;
+  final double budgetRemainingExpense;
+  final double projectedRemainingExpense;
   final double projectedMonthIncome;
   final double projectedMonthExpenseWithForecast;
   final double projectedEndOfMonthNet;
   final double projectedEndOfMonthBalance;
   final bool hasRecurringForecast;
+  final bool hasBudgetForecast;
+
+  bool get hasMonthForecast => hasRecurringForecast || hasBudgetForecast;
+}
+
+/// Totales agregados de presupuesto de gastos del mes.
+class MonthlyBudgetTotals {
+  const MonthlyBudgetTotals({
+    required this.limitTotal,
+    required this.spentTotal,
+  });
+
+  final double limitTotal;
+  final double spentTotal;
+
+  double get remaining =>
+      limitTotal > spentTotal ? limitTotal - spentTotal : 0.0;
+}
+
+MonthlyBudgetTotals computeMonthlyBudgetTotals({
+  required List<BudgetRead> budgets,
+  required List<BudgetLimitRead> limits,
+  String? currencyId,
+}) {
+  final Map<String, BudgetLimitRead> limitsByBudgetId =
+      <String, BudgetLimitRead>{};
+  for (final BudgetLimitRead limit in limits) {
+    final String? bId = limit.attributes.budgetId;
+    if (bId == null || bId.isEmpty) continue;
+    if (currencyId != null &&
+        limit.attributes.currencyId != null &&
+        limit.attributes.currencyId != currencyId) {
+      continue;
+    }
+    limitsByBudgetId[bId] = limit;
+  }
+
+  double extractSpent(List<ArrayEntryWithCurrencyAndSum>? spentList) {
+    if (spentList == null || spentList.isEmpty) return 0.0;
+    double sum = 0.0;
+    bool matchedCurrency = false;
+    for (final ArrayEntryWithCurrencyAndSum s in spentList) {
+      if (currencyId != null &&
+          s.currencyId != null &&
+          s.currencyId != currencyId) {
+        continue;
+      }
+      matchedCurrency = true;
+      sum += (double.tryParse(s.sum ?? '') ?? 0.0).abs();
+    }
+    if (!matchedCurrency && currencyId != null) {
+      return 0.0;
+    }
+    return sum;
+  }
+
+  double totalLimit = 0.0;
+  double totalSpent = 0.0;
+
+  for (final BudgetRead b in budgets) {
+    final BudgetLimitRead? limit = limitsByBudgetId[b.id];
+    final bool isActive = b.attributes.active ?? true;
+    if (!isActive && limit == null) continue;
+
+    if (limit != null) {
+      totalLimit += (double.tryParse(limit.attributes.amount ?? '') ?? 0.0)
+          .abs();
+      final double limitSpent = extractSpent(limit.attributes.spent);
+      totalSpent += limitSpent > 0
+          ? limitSpent
+          : extractSpent(b.attributes.spent);
+    } else if (b.attributes.autoBudgetAmount != null) {
+      final double autoAmt =
+          (double.tryParse(b.attributes.autoBudgetAmount!) ?? 0.0).abs();
+      if (autoAmt > 0) {
+        totalLimit += autoAmt;
+      }
+      totalSpent += extractSpent(b.attributes.spent);
+    } else {
+      totalSpent += extractSpent(b.attributes.spent);
+    }
+  }
+
+  return MonthlyBudgetTotals(limitTotal: totalLimit, spentTotal: totalSpent);
 }
 
 MonthPulseMetrics computeMonthPulse({
@@ -45,6 +138,8 @@ MonthPulseMetrics computeMonthPulse({
   double billsPendingTotal = 0.0,
   double recurringPendingIncome = 0.0,
   double recurringPendingExpense = 0.0,
+  double budgetLimitTotal = 0.0,
+  double budgetSpentTotal = 0.0,
   DateTime? now,
 }) {
   final DateTime ref = now ?? DateTime.now();
@@ -66,6 +161,14 @@ MonthPulseMetrics computeMonthPulse({
       recurringPendingExpense.isFinite && recurringPendingExpense > 0
       ? recurringPendingExpense
       : 0.0;
+  final double safeBudgetLimit =
+      budgetLimitTotal.isFinite && budgetLimitTotal > 0
+      ? budgetLimitTotal
+      : 0.0;
+  final double safeBudgetSpent =
+      budgetSpentTotal.isFinite && budgetSpentTotal > 0
+      ? budgetSpentTotal
+      : 0.0;
 
   final double netMonth = safeIncome - safeExpense;
   final double? savingsRatePct = safeIncome > 0.005
@@ -81,19 +184,27 @@ MonthPulseMetrics computeMonthPulse({
   final double freeAvailable = total - safePiggy - committedExpenses;
   final bool hasCommittedFunds = safePiggy > 0.005 || committedExpenses > 0.005;
 
-  // Proyección de cierre del mes integrando ingresos y gastos previstos.
+  // Proyección de cierre del mes integrando presupuesto de gastos restante
+  // y previsiones (ingresos/gastos recurrentes + facturas pendientes).
+  // Se toma max(presupuesto restante, comprometido pendiente) para evitar
+  // doble cómputo de facturas/recurrentes que ya entran en el presupuesto.
+  final double budgetRemainingExpense = safeBudgetLimit > safeBudgetSpent
+      ? safeBudgetLimit - safeBudgetSpent
+      : 0.0;
   final bool hasRecurringForecast =
       safeRecIncome > 0.005 || safeRecExpense > 0.005;
+  final bool hasBudgetForecast = safeBudgetLimit > 0.005;
+  final double projectedRemainingExpense =
+      budgetRemainingExpense > committedExpenses
+      ? budgetRemainingExpense
+      : committedExpenses;
   final double projectedMonthIncome = safeIncome + safeRecIncome;
-  final double committedFloorExpense = safeExpense + committedExpenses;
   final double projectedMonthExpenseWithForecast =
-      committedFloorExpense > projectedMonthExpense
-      ? committedFloorExpense
-      : projectedMonthExpense;
+      safeExpense + projectedRemainingExpense;
   final double projectedEndOfMonthNet =
-      projectedMonthIncome - committedFloorExpense;
+      projectedMonthIncome - projectedMonthExpenseWithForecast;
   final double projectedEndOfMonthBalance =
-      total + safeRecIncome - committedExpenses;
+      total + safeRecIncome - projectedRemainingExpense;
 
   return MonthPulseMetrics(
     netMonth: netMonth,
@@ -106,11 +217,16 @@ MonthPulseMetrics computeMonthPulse({
     hasCommittedFunds: hasCommittedFunds,
     recurringPendingIncome: safeRecIncome,
     recurringPendingExpense: safeRecExpense,
+    budgetLimitTotal: safeBudgetLimit,
+    budgetSpentTotal: safeBudgetSpent,
+    budgetRemainingExpense: budgetRemainingExpense,
+    projectedRemainingExpense: projectedRemainingExpense,
     projectedMonthIncome: projectedMonthIncome,
     projectedMonthExpenseWithForecast: projectedMonthExpenseWithForecast,
     projectedEndOfMonthNet: projectedEndOfMonthNet,
     projectedEndOfMonthBalance: projectedEndOfMonthBalance,
     hasRecurringForecast: hasRecurringForecast,
+    hasBudgetForecast: hasBudgetForecast,
   );
 }
 

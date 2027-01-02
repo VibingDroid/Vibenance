@@ -2,6 +2,11 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.18-beta.4] - 2027-01-02
+
+### Changed
+- **Proyección mensual con presupuesto de gastos + previsión:** la proyección de cierre de mes en Inicio integra ahora el presupuesto restante de gastos junto con ingresos/gastos recurrentes y facturas pendientes (`max(presupuesto restante, comprometido pendiente)` para evitar doble cómputo), mostrando además el chip *Presupuesto rest.* en *Previsión del mes*.
+
 ## [1.0.18-beta.3] - 2027-01-02
 
 ### Added

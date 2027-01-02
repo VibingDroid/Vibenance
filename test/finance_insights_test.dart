@@ -94,6 +94,150 @@ void main() {
         expect(pulse.projectedEndOfMonthBalance, closeTo(4600.0, 0.001));
       },
     );
+
+    test(
+      'combina presupuesto de gastos restante y previsión sin doble cómputo',
+      () {
+        final MonthPulseMetrics pulse = computeMonthPulse(
+          total: 5000.0,
+          income: 0.0,
+          expense: 200.0,
+          piggySavedTotal: 500.0,
+          billsPendingTotal: 300.0,
+          recurringPendingIncome: 2500.0,
+          recurringPendingExpense: 600.0,
+          budgetLimitTotal: 1800.0,
+          budgetSpentTotal: 200.0,
+          now: DateTime(2027, 1, 2),
+        );
+
+        // Libre real conservador sigue sin contar presupuesto variable ni ingresos futuros:
+        // 5000 - 500 (huchas) - 300 (facturas) - 600 (recurrentes) = 3600
+        expect(pulse.freeAvailable, closeTo(3600.0, 0.001));
+        expect(pulse.hasBudgetForecast, isTrue);
+        expect(pulse.hasMonthForecast, isTrue);
+        expect(pulse.budgetRemainingExpense, closeTo(1600.0, 0.001));
+        // max(1600 presupuesto restante, 900 comprometido) = 1600
+        expect(pulse.projectedRemainingExpense, closeTo(1600.0, 0.001));
+        expect(pulse.projectedMonthExpenseWithForecast, closeTo(1800.0, 0.001));
+        // Neto proyectado: 2500 - 1800 = +700
+        expect(pulse.projectedEndOfMonthNet, closeTo(700.0, 0.001));
+        // Saldo fin de mes: 5000 + 2500 - 1600 = 5900
+        expect(pulse.projectedEndOfMonthBalance, closeTo(5900.0, 0.001));
+      },
+    );
+
+    test(
+      'usa comprometido pendiente cuando supera el presupuesto restante',
+      () {
+        final MonthPulseMetrics pulse = computeMonthPulse(
+          total: 2000.0,
+          income: 1000.0,
+          expense: 900.0,
+          billsPendingTotal: 400.0,
+          recurringPendingIncome: 500.0,
+          recurringPendingExpense: 200.0,
+          budgetLimitTotal: 1000.0,
+          budgetSpentTotal: 900.0,
+          now: DateTime(2027, 1, 20),
+        );
+
+        expect(pulse.budgetRemainingExpense, closeTo(100.0, 0.001));
+        // Comprometido = 600 > 100 presupuesto restante
+        expect(pulse.projectedRemainingExpense, closeTo(600.0, 0.001));
+        expect(pulse.projectedEndOfMonthNet, closeTo(0.0, 0.001));
+        expect(pulse.projectedEndOfMonthBalance, closeTo(1900.0, 0.001));
+      },
+    );
+
+    test('proyecta el mes con presupuesto aunque no haya recurrentes', () {
+      final MonthPulseMetrics pulse = computeMonthPulse(
+        total: 3000.0,
+        income: 2000.0,
+        expense: 400.0,
+        budgetLimitTotal: 1500.0,
+        budgetSpentTotal: 400.0,
+        now: DateTime(2027, 1, 10),
+      );
+
+      expect(pulse.hasRecurringForecast, isFalse);
+      expect(pulse.hasBudgetForecast, isTrue);
+      expect(pulse.hasMonthForecast, isTrue);
+      expect(pulse.projectedRemainingExpense, closeTo(1100.0, 0.001));
+      expect(pulse.projectedEndOfMonthNet, closeTo(500.0, 0.001));
+      expect(pulse.projectedEndOfMonthBalance, closeTo(1900.0, 0.001));
+    });
+  });
+
+  group('computeMonthlyBudgetTotals', () {
+    test(
+      'suma límites del mes, autoBudgetAmount e ignora inactivos sin límite',
+      () {
+        const List<BudgetRead> budgets = <BudgetRead>[
+          BudgetRead(
+            id: '1',
+            type: 'budgets',
+            attributes: BudgetProperties(
+              name: 'Comida',
+              active: true,
+              spent: <ArrayEntryWithCurrencyAndSum>[
+                ArrayEntryWithCurrencyAndSum(sum: '-120.00', currencyId: '1'),
+              ],
+            ),
+          ),
+          BudgetRead(
+            id: '2',
+            type: 'budgets',
+            attributes: BudgetProperties(
+              name: 'Ocio',
+              active: true,
+              autoBudgetAmount: '300.00',
+              spent: <ArrayEntryWithCurrencyAndSum>[
+                ArrayEntryWithCurrencyAndSum(sum: '-50.00', currencyId: '1'),
+              ],
+            ),
+          ),
+          BudgetRead(
+            id: '3',
+            type: 'budgets',
+            attributes: BudgetProperties(
+              name: 'Inactivo',
+              active: false,
+              autoBudgetAmount: '500.00',
+            ),
+          ),
+        ];
+        final List<BudgetLimitRead> limits = <BudgetLimitRead>[
+          BudgetLimitRead(
+            id: '10',
+            type: 'budget_limits',
+            attributes: BudgetLimitProperties(
+              budgetId: '1',
+              currencyId: '1',
+              start: DateTime(2027, 1, 1),
+              end: DateTime(2027, 1, 31),
+              amount: '600.00',
+              spent: <ArrayEntryWithCurrencyAndSum>[
+                const ArrayEntryWithCurrencyAndSum(
+                  sum: '-150.00',
+                  currencyId: '1',
+                ),
+              ],
+            ),
+          ),
+        ];
+
+        final MonthlyBudgetTotals totals = computeMonthlyBudgetTotals(
+          budgets: budgets,
+          limits: limits,
+          currencyId: '1',
+        );
+
+        expect(totals.limitTotal, closeTo(900.0, 0.001));
+        expect(totals.spentTotal, closeTo(200.0, 0.001));
+        expect(totals.remaining, closeTo(700.0, 0.001));
+      },
+    );
   });
 
   group('computeSearchSummary', () {
