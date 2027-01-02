@@ -2,20 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:vibenance/auth.dart';
 import 'package:vibenance/extensions.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/services/asset_reconciliation_service.dart';
 import 'package:vibenance/services/ine_ipv_service.dart';
+import 'package:vibenance/services/mivau_valuation_service.dart';
 import 'package:vibenance/theme.dart';
 import 'package:vibenance/widgets/bank_logo_badge.dart';
 
 final Logger log = Logger('Pages.Accounts.Reconcile');
 
+enum _EstimatorMode { mivau, ipv, annual }
+
 /// Diálogo para ajustar el valor de una cuenta de activo (revalorización o devaluación)
 /// mediante una transacción `reconciliation` en Firefly III, con asistente opcional
-/// de estimación por IPV del INE (España).
+/// de estimación: Valor Tasado MIVAU por provincia, IPV del INE por CCAA o tasa anual (%).
 class ReconcileAssetDialog extends StatefulWidget {
   const ReconcileAssetDialog({super.key, required this.account});
 
@@ -26,10 +30,14 @@ class ReconcileAssetDialog extends StatefulWidget {
 }
 
 class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
+  static const String _prefModePrefix = 'vibenance_reconcile_mode_';
+  static const String _prefAnnualRatePrefix = 'vibenance_reconcile_rate_';
+
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late final TextEditingController _valueController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _notesController;
+  late final TextEditingController _annualRateController;
 
   late final double _currentBalance;
   late final CurrencyRead _currency;
@@ -41,11 +49,20 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
   AccountRead? _reconciliationAccount;
   String? _metaError;
 
-  // Estado del asistente IPV (INE)
-  bool _showIpvPanel = false;
+  // Estado del asistente de estimación
+  bool _showAssistantPanel = false;
+  _EstimatorMode _mode = _EstimatorMode.mivau;
+  DateTime _baseDate = DateTime.now();
+
+  // MIVAU (Provincia)
+  MivauProvince _selectedProvince = MivauValuationService.provinces.first;
+  bool _isLoadingMivau = false;
+  MivauValuationEstimate? _mivauEstimate;
+  String? _mivauError;
+
+  // INE IPV (CCAA)
   IpvRegion _selectedRegion = IneIpvService.regions.first;
   IpvHousingType _selectedHousingType = IpvHousingType.general;
-  DateTime _ipvBaseDate = DateTime.now();
   bool _isLoadingIpv = false;
   IpvValuationEstimate? _ipvEstimate;
   String? _ipvError;
@@ -87,8 +104,10 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
       text: 'Revalorización ${widget.account.attributes.name}',
     );
     _notesController = TextEditingController();
+    _annualRateController = TextEditingController(text: '-10');
 
     _valueController.addListener(_onValueChanged);
+    _annualRateController.addListener(() => setState(() {}));
     _loadInitialMetadata();
   }
 
@@ -98,13 +117,13 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     _valueController.dispose();
     _descriptionController.dispose();
     _notesController.dispose();
+    _annualRateController.dispose();
     super.dispose();
   }
 
   double? _parseInputAmount(String raw) {
     final String cleaned = raw.trim().replaceAll(' ', '');
     if (cleaned.isEmpty) return null;
-    // Soporta tanto formato 251870.40 como 251.870,40 o 251870,40
     if (cleaned.contains(',') && cleaned.contains('.')) {
       final int lastComma = cleaned.lastIndexOf(',');
       final int lastDot = cleaned.lastIndexOf('.');
@@ -122,6 +141,20 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
   double? get _parsedTarget => _parseInputAmount(_valueController.text);
 
   double get _diff => (_parsedTarget ?? _currentBalance) - _currentBalance;
+
+  double? get _parsedAnnualRate =>
+      _parseInputAmount(_annualRateController.text);
+
+  AnnualRateEstimate? get _liveAnnualEstimate {
+    final double? rate = _parsedAnnualRate;
+    if (rate == null || _currentBalance <= 0) return null;
+    return AssetReconciliationService.estimateAnnualRate(
+      baseValue: _currentBalance,
+      annualRatePct: rate,
+      baseDate: _baseDate,
+      targetDate: _txDate,
+    );
+  }
 
   void _onValueChanged() {
     if (!_descriptionEditedManually) {
@@ -154,19 +187,43 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
               assetAccount: widget.account,
             ),
             IneIpvService.loadPreferences(widget.account.id),
+            MivauValuationService.loadPreferredProvince(widget.account.id),
+            SharedPreferences.getInstance(),
           ]);
 
       final AccountRead? reconcilAcc = results[0] as AccountRead?;
       final DateTime lastDate = results[1] as DateTime;
-      final ({IpvRegion region, IpvHousingType type}) prefs =
+      final ({IpvRegion region, IpvHousingType type}) ipvPrefs =
           results[2] as ({IpvRegion region, IpvHousingType type});
+      final MivauProvince province = results[3] as MivauProvince;
+      final SharedPreferences prefs = results[4] as SharedPreferences;
+
+      final String? savedMode = prefs.getString(
+        '$_prefModePrefix${widget.account.id}',
+      );
+      final String? savedRate = prefs.getString(
+        '$_prefAnnualRatePrefix${widget.account.id}',
+      );
+
+      _EstimatorMode mode = _EstimatorMode.mivau;
+      for (final _EstimatorMode m in _EstimatorMode.values) {
+        if (m.name == savedMode) {
+          mode = m;
+          break;
+        }
+      }
 
       if (!mounted) return;
       setState(() {
         _reconciliationAccount = reconcilAcc;
-        _ipvBaseDate = lastDate;
-        _selectedRegion = prefs.region;
-        _selectedHousingType = prefs.type;
+        _baseDate = lastDate;
+        _selectedRegion = ipvPrefs.region;
+        _selectedHousingType = ipvPrefs.type;
+        _selectedProvince = province;
+        _mode = mode;
+        if (savedRate != null && savedRate.isNotEmpty) {
+          _annualRateController.text = savedRate;
+        }
         _isLoadingMeta = false;
       });
     } catch (e, st) {
@@ -175,6 +232,54 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
       setState(() {
         _metaError = e.toString();
         _isLoadingMeta = false;
+      });
+    }
+  }
+
+  Future<void> _saveModePreference(_EstimatorMode mode) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_prefModePrefix${widget.account.id}', mode.name);
+  }
+
+  Future<void> _fetchMivauEstimate() async {
+    if (_currentBalance <= 0) {
+      setState(() {
+        _mivauError =
+            'El saldo actual debe ser positivo para aplicar el valor tasado MIVAU.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoadingMivau = true;
+      _mivauError = null;
+    });
+
+    try {
+      await Future.wait<void>(<Future<void>>[
+        MivauValuationService.savePreferredProvince(
+          widget.account.id,
+          _selectedProvince,
+        ),
+        _saveModePreference(_EstimatorMode.mivau),
+      ]);
+      final MivauValuationEstimate estimate =
+          await MivauValuationService.estimate(
+            province: _selectedProvince,
+            baseValue: _currentBalance,
+            baseDate: _baseDate,
+          );
+      if (!mounted) return;
+      setState(() {
+        _mivauEstimate = estimate;
+        _isLoadingMivau = false;
+      });
+    } catch (e, st) {
+      log.warning('Error fetching MIVAU valuation: $e', e, st);
+      if (!mounted) return;
+      setState(() {
+        _mivauError = 'No se pudo consultar el MIVAU: $e';
+        _isLoadingMivau = false;
       });
     }
   }
@@ -194,16 +299,19 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     });
 
     try {
-      await IneIpvService.savePreferences(
-        widget.account.id,
-        _selectedRegion,
-        _selectedHousingType,
-      );
+      await Future.wait<void>(<Future<void>>[
+        IneIpvService.savePreferences(
+          widget.account.id,
+          _selectedRegion,
+          _selectedHousingType,
+        ),
+        _saveModePreference(_EstimatorMode.ipv),
+      ]);
       final IpvValuationEstimate estimate = await IneIpvService.estimate(
         region: _selectedRegion,
         housingType: _selectedHousingType,
         baseValue: _currentBalance,
-        baseDate: _ipvBaseDate,
+        baseDate: _baseDate,
       );
       if (!mounted) return;
       setState(() {
@@ -220,6 +328,17 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     }
   }
 
+  void _applyMivauEstimate(MivauValuationEstimate est) {
+    final int decimals = _currency.attributes.decimalPlaces ?? 2;
+    _descriptionEditedManually = true;
+    _valueController.text = est.estimatedValue.toStringAsFixed(decimals);
+    final String verb = est.diffAmount >= 0 ? 'Revalorización' : 'Devaluación';
+    _descriptionController.text =
+        '$verb MIVAU (${est.province.name}, ${est.basePoint.label} → ${est.latestPoint.label})';
+    _notesController.text = est.buildNote(_currency.attributes.symbol);
+    setState(() {});
+  }
+
   void _applyIpvEstimate(IpvValuationEstimate est) {
     final int decimals = _currency.attributes.decimalPlaces ?? 2;
     _descriptionEditedManually = true;
@@ -231,19 +350,38 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     setState(() {});
   }
 
-  Future<void> _pickDate({required bool forIpvBase}) async {
-    final DateTime initial = forIpvBase ? _ipvBaseDate : _txDate;
+  Future<void> _applyAnnualEstimate(AnnualRateEstimate est) async {
+    final int decimals = _currency.attributes.decimalPlaces ?? 2;
+    _descriptionEditedManually = true;
+    _valueController.text = est.estimatedValue.toStringAsFixed(decimals);
+    final String verb = est.diffAmount >= 0 ? 'Revalorización' : 'Devaluación';
+    final String sign = est.annualRatePct >= 0 ? '+' : '';
+    _descriptionController.text =
+        '$verb ${widget.account.attributes.name} ($sign${est.annualRatePct.toStringAsFixed(1)}%/año)';
+    _notesController.text = est.buildNote(_currency.attributes.symbol);
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      '$_prefAnnualRatePrefix${widget.account.id}',
+      _annualRateController.text.trim(),
+    );
+    await _saveModePreference(_EstimatorMode.annual);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickDate({required bool forBase}) async {
+    final DateTime initial = forBase ? _baseDate : _txDate;
     final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2007, 1, 1),
+      firstDate: DateTime(1995, 1, 1),
       lastDate: DateTime.now().add(const Duration(days: 365)),
     );
     if (picked == null || !mounted) return;
     setState(() {
-      if (forIpvBase) {
-        _ipvBaseDate = picked;
+      if (forBase) {
+        _baseDate = picked;
         _ipvEstimate = null;
+        _mivauEstimate = null;
       } else {
         _txDate = picked;
       }
@@ -456,7 +594,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                 ),
                 const SizedBox(height: 10),
 
-                // Preview de diferencia (revalorización / devaluación)
+                // Preview de diferencia
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -506,160 +644,14 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                 ),
                 const SizedBox(height: 14),
 
-                // Asistente IPV INE (desplegable)
-                Card(
-                  elevation: 0,
-                  margin: EdgeInsets.zero,
-                  color: cs.surfaceContainerLow,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(
-                      color: cs.outlineVariant.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Column(
-                    children: <Widget>[
-                      ListTile(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        leading: Icon(
-                          Icons.home_work_outlined,
-                          color: cs.primary,
-                        ),
-                        title: const Text(
-                          'Estimar con IPV (INE España)',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: const Text(
-                          'Índice oficial de precios de vivienda por CCAA',
-                        ),
-                        trailing: Icon(
-                          _showIpvPanel ? Icons.expand_less : Icons.expand_more,
-                        ),
-                        onTap: () {
-                          setState(() => _showIpvPanel = !_showIpvPanel);
-                        },
-                      ),
-                      if (_showIpvPanel)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              const Divider(height: 1),
-                              const SizedBox(height: 12),
-                              DropdownButtonFormField<IpvRegion>(
-                                initialValue: _selectedRegion,
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  labelText: 'Comunidad Autónoma',
-                                  isDense: true,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                                items: IneIpvService.regions
-                                    .map(
-                                      (IpvRegion r) =>
-                                          DropdownMenuItem<IpvRegion>(
-                                            value: r,
-                                            child: Text(r.name),
-                                          ),
-                                    )
-                                    .toList(),
-                                onChanged: (IpvRegion? r) {
-                                  if (r == null) return;
-                                  setState(() {
-                                    _selectedRegion = r;
-                                    _ipvEstimate = null;
-                                  });
-                                },
-                              ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 6,
-                                children: IpvHousingType.values
-                                    .map(
-                                      (IpvHousingType t) => ChoiceChip(
-                                        label: Text(t.label),
-                                        selected: _selectedHousingType == t,
-                                        onSelected: (_) {
-                                          setState(() {
-                                            _selectedHousingType = t;
-                                            _ipvEstimate = null;
-                                          });
-                                        },
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                              const SizedBox(height: 10),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () => _pickDate(forIpvBase: true),
-                                child: InputDecorator(
-                                  decoration: InputDecoration(
-                                    labelText: 'Fecha última valoración',
-                                    isDense: true,
-                                    prefixIcon: const Icon(
-                                      Icons.event_outlined,
-                                      size: 18,
-                                    ),
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '${dateFmt.format(_ipvBaseDate)} (T${IpvQuarterPoint.quarterFromMonth(_ipvBaseDate.month)} ${_ipvBaseDate.year})',
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              FilledButton.tonalIcon(
-                                onPressed: _isLoadingIpv
-                                    ? null
-                                    : _fetchIpvEstimate,
-                                icon: _isLoadingIpv
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.auto_graph_rounded),
-                                label: Text(
-                                  _isLoadingIpv
-                                      ? 'Consultando INE...'
-                                      : 'Calcular estimación IPV',
-                                ),
-                              ),
-                              if (_ipvError != null) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Text(
-                                  _ipvError!,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: cs.error,
-                                  ),
-                                ),
-                              ],
-                              if (_ipvEstimate != null) ...<Widget>[
-                                const SizedBox(height: 10),
-                                _buildIpvResultCard(context, _ipvEstimate!),
-                              ],
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                // Asistente de estimación (MIVAU Provincia / IPV INE / Tasa anual)
+                _buildAssistantCard(context, dateFmt),
                 const SizedBox(height: 14),
 
                 // Fecha del ajuste
                 InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => _pickDate(forIpvBase: false),
+                  onTap: () => _pickDate(forBase: false),
                   child: InputDecorator(
                     decoration: InputDecoration(
                       labelText: 'Fecha del ajuste',
@@ -701,7 +693,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                   minLines: 2,
                   decoration: InputDecoration(
                     labelText: 'Notas / fuente (opcional)',
-                    hintText: 'Ej. Tasación, Idealista, IPV INE...',
+                    hintText: 'Ej. Tasación, MIVAU, IPV INE, depreciación...',
                     alignLabelWithHint: true,
                     filled: true,
                     fillColor: cs.surfaceContainerLow,
@@ -757,10 +749,353 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
     );
   }
 
-  Widget _buildIpvResultCard(BuildContext context, IpvValuationEstimate est) {
+  Widget _buildAssistantCard(BuildContext context, DateFormat dateFmt) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        children: <Widget>[
+          ListTile(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            leading: Icon(Icons.auto_graph_rounded, color: cs.primary),
+            title: const Text(
+              'Asistente de estimación',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text('Provincia (MIVAU) · CCAA (INE) · Tasa anual'),
+            trailing: Icon(
+              _showAssistantPanel ? Icons.expand_less : Icons.expand_more,
+            ),
+            onTap: () {
+              setState(() => _showAssistantPanel = !_showAssistantPanel);
+            },
+          ),
+          if (_showAssistantPanel)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const Divider(height: 1),
+                  const SizedBox(height: 12),
+                  SegmentedButton<_EstimatorMode>(
+                    showSelectedIcon: false,
+                    segments: const <ButtonSegment<_EstimatorMode>>[
+                      ButtonSegment<_EstimatorMode>(
+                        value: _EstimatorMode.mivau,
+                        label: Text('Provincia'),
+                      ),
+                      ButtonSegment<_EstimatorMode>(
+                        value: _EstimatorMode.ipv,
+                        label: Text('IPV CCAA'),
+                      ),
+                      ButtonSegment<_EstimatorMode>(
+                        value: _EstimatorMode.annual,
+                        label: Text('% Anual'),
+                      ),
+                    ],
+                    selected: <_EstimatorMode>{_mode},
+                    onSelectionChanged: (Set<_EstimatorMode> sel) {
+                      setState(() => _mode = sel.first);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  if (_mode == _EstimatorMode.mivau)
+                    _buildMivauControls(context, dateFmt)
+                  else if (_mode == _EstimatorMode.ipv)
+                    _buildIpvControls(context, dateFmt)
+                  else
+                    _buildAnnualControls(context, dateFmt),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBaseDateField(DateFormat dateFmt, {required bool showQuarter}) {
+    final String label = showQuarter
+        ? '${dateFmt.format(_baseDate)} (T${IpvQuarterPoint.quarterFromMonth(_baseDate.month)} ${_baseDate.year})'
+        : dateFmt.format(_baseDate);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _pickDate(forBase: true),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: 'Fecha última valoración',
+          isDense: true,
+          prefixIcon: const Icon(Icons.event_outlined, size: 18),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Text(label),
+      ),
+    );
+  }
+
+  Widget _buildMivauControls(BuildContext context, DateFormat dateFmt) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
-    final bool positive = est.variationPct >= 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(
+          'Valor tasado oficial (€/m²) por provincia del Ministerio de Vivienda.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: cs.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<MivauProvince>(
+          initialValue: _selectedProvince,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: 'Provincia',
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          items: MivauValuationService.provinces
+              .map(
+                (MivauProvince p) => DropdownMenuItem<MivauProvince>(
+                  value: p,
+                  child: Text(p.name),
+                ),
+              )
+              .toList(),
+          onChanged: (MivauProvince? p) {
+            if (p == null) return;
+            setState(() {
+              _selectedProvince = p;
+              _mivauEstimate = null;
+            });
+          },
+        ),
+        const SizedBox(height: 10),
+        _buildBaseDateField(dateFmt, showQuarter: true),
+        const SizedBox(height: 10),
+        FilledButton.tonalIcon(
+          onPressed: _isLoadingMivau ? null : _fetchMivauEstimate,
+          icon: _isLoadingMivau
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.location_city_outlined),
+          label: Text(
+            _isLoadingMivau
+                ? 'Consultando MIVAU...'
+                : 'Calcular por provincia (MIVAU)',
+          ),
+        ),
+        if (_mivauError != null) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            _mivauError!,
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
+          ),
+        ],
+        if (_mivauEstimate != null) ...<Widget>[
+          const SizedBox(height: 10),
+          _buildEstimateResultCard(
+            context,
+            periodLabel:
+                '${_mivauEstimate!.basePoint.label} → ${_mivauEstimate!.latestPoint.label}',
+            detailLine:
+                'Valor tasado: ${_mivauEstimate!.basePoint.eurPerM2.toStringAsFixed(1)} → ${_mivauEstimate!.latestPoint.eurPerM2.toStringAsFixed(1)} €/m²',
+            variationPct: _mivauEstimate!.variationPct,
+            estimatedValue: _mivauEstimate!.estimatedValue,
+            warningLine: _mivauEstimate!.usedNearestBase
+                ? 'Trimestre exacto no disponible; usando ${_mivauEstimate!.basePoint.label} como base.'
+                : null,
+            onApply: () => _applyMivauEstimate(_mivauEstimate!),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildIpvControls(BuildContext context, DateFormat dateFmt) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(
+          'Índice de Precios de Vivienda (INE) por Comunidad Autónoma.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: cs.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<IpvRegion>(
+          initialValue: _selectedRegion,
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: 'Comunidad Autónoma',
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          items: IneIpvService.regions
+              .map(
+                (IpvRegion r) =>
+                    DropdownMenuItem<IpvRegion>(value: r, child: Text(r.name)),
+              )
+              .toList(),
+          onChanged: (IpvRegion? r) {
+            if (r == null) return;
+            setState(() {
+              _selectedRegion = r;
+              _ipvEstimate = null;
+            });
+          },
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          children: IpvHousingType.values
+              .map(
+                (IpvHousingType t) => ChoiceChip(
+                  label: Text(t.label),
+                  selected: _selectedHousingType == t,
+                  onSelected: (_) {
+                    setState(() {
+                      _selectedHousingType = t;
+                      _ipvEstimate = null;
+                    });
+                  },
+                ),
+              )
+              .toList(),
+        ),
+        const SizedBox(height: 10),
+        _buildBaseDateField(dateFmt, showQuarter: true),
+        const SizedBox(height: 10),
+        FilledButton.tonalIcon(
+          onPressed: _isLoadingIpv ? null : _fetchIpvEstimate,
+          icon: _isLoadingIpv
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.home_work_outlined),
+          label: Text(
+            _isLoadingIpv ? 'Consultando INE...' : 'Calcular estimación IPV',
+          ),
+        ),
+        if (_ipvError != null) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            _ipvError!,
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
+          ),
+        ],
+        if (_ipvEstimate != null) ...<Widget>[
+          const SizedBox(height: 10),
+          _buildEstimateResultCard(
+            context,
+            periodLabel:
+                '${_ipvEstimate!.basePoint.label} → ${_ipvEstimate!.latestPoint.label}',
+            detailLine:
+                'Índices INE: ${_ipvEstimate!.basePoint.value.toStringAsFixed(3)} → ${_ipvEstimate!.latestPoint.value.toStringAsFixed(3)}',
+            variationPct: _ipvEstimate!.variationPct,
+            estimatedValue: _ipvEstimate!.estimatedValue,
+            warningLine: _ipvEstimate!.usedNearestBase
+                ? 'Trimestre exacto no disponible; usando ${_ipvEstimate!.basePoint.label} como base.'
+                : null,
+            onApply: () => _applyIpvEstimate(_ipvEstimate!),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAnnualControls(BuildContext context, DateFormat dateFmt) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    final AnnualRateEstimate? est = _liveAnnualEstimate;
+    const List<double> presets = <double>[-15, -10, -5, 3, 5];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(
+          'Ideal para vehículos (depreciación) u otros activos con variación anual estimada.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: cs.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _annualRateController,
+          keyboardType: const TextInputType.numberWithOptions(
+            decimal: true,
+            signed: true,
+          ),
+          decoration: InputDecoration(
+            labelText: 'Tasa anual (% / año)',
+            hintText: 'Ej. -12 para depreciación o +4 para revalorización',
+            isDense: true,
+            suffixText: '%/año',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: presets.map((double rate) {
+            final String label = '${rate > 0 ? '+' : ''}${rate.toInt()}%';
+            final bool selected = _parsedAnnualRate == rate;
+            return ChoiceChip(
+              label: Text(label),
+              selected: selected,
+              onSelected: (_) {
+                _annualRateController.text = rate.toInt().toString();
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 10),
+        _buildBaseDateField(dateFmt, showQuarter: false),
+        if (est != null) ...<Widget>[
+          const SizedBox(height: 10),
+          _buildEstimateResultCard(
+            context,
+            periodLabel:
+                '${dateFmt.format(est.baseDate)} → ${dateFmt.format(est.targetDate)}',
+            detailLine:
+                '${est.elapsedDays} días (${est.elapsedYears.toStringAsFixed(2)} años) al ${est.annualRatePct >= 0 ? '+' : ''}${est.annualRatePct.toStringAsFixed(1)}%/año',
+            variationPct: est.variationPct,
+            estimatedValue: est.estimatedValue,
+            onApply: () => _applyAnnualEstimate(est),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildEstimateResultCard(
+    BuildContext context, {
+    required String periodLabel,
+    required String detailLine,
+    required double variationPct,
+    required double estimatedValue,
+    String? warningLine,
+    required VoidCallback onApply,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    final bool positive = variationPct >= 0;
     final Color color = positive
         ? FtColors.incomeOf(context)
         : FtColors.coralOf(context);
@@ -778,15 +1113,17 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              Text(
-                '${est.basePoint.label} → ${est.latestPoint.label}',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: cs.onSurfaceVariant,
+              Flexible(
+                child: Text(
+                  periodLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurfaceVariant,
+                  ),
                 ),
               ),
               Text(
-                '${positive ? '+' : ''}${est.variationPct.toStringAsFixed(2)}%',
+                '${positive ? '+' : ''}${variationPct.toStringAsFixed(2)}%',
                 style: theme.textTheme.labelLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: color,
@@ -796,14 +1133,14 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Índices INE: ${est.basePoint.value.toStringAsFixed(3)} → ${est.latestPoint.value.toStringAsFixed(3)}',
+            detailLine,
             style: theme.textTheme.bodySmall?.copyWith(
               color: cs.onSurfaceVariant,
             ),
           ),
-          if (est.usedNearestBase)
+          if (warningLine != null)
             Text(
-              'Trimestre exacto no disponible; usando ${est.basePoint.label} como base.',
+              warningLine,
               style: theme.textTheme.bodySmall?.copyWith(color: cs.tertiary),
             ),
           const SizedBox(height: 8),
@@ -820,7 +1157,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                     ),
                   ),
                   Text(
-                    _currency.fmt(est.estimatedValue, context: context),
+                    _currency.fmt(estimatedValue, context: context),
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
                       color: color,
@@ -832,7 +1169,7 @@ class _ReconcileAssetDialogState extends State<ReconcileAssetDialog> {
                 ],
               ),
               FilledButton.tonal(
-                onPressed: () => _applyIpvEstimate(est),
+                onPressed: onApply,
                 child: const Text('Aplicar'),
               ),
             ],

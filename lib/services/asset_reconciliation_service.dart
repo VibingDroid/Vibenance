@@ -1,7 +1,47 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:chopper/chopper.dart' show Response;
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
+
+/// Estimación de valor basada en una tasa compuesta anual (% positivo o negativo),
+/// útil para vehículos (depreciación) u otros activos no inmobiliarios.
+class AnnualRateEstimate {
+  const AnnualRateEstimate({
+    required this.baseValue,
+    required this.annualRatePct,
+    required this.baseDate,
+    required this.targetDate,
+    required this.elapsedDays,
+    required this.elapsedYears,
+    required this.variationPct,
+    required this.estimatedValue,
+    required this.diffAmount,
+  });
+
+  final double baseValue;
+  final double annualRatePct;
+  final DateTime baseDate;
+  final DateTime targetDate;
+  final int elapsedDays;
+  final double elapsedYears;
+  final double variationPct;
+  final double estimatedValue;
+  final double diffAmount;
+
+  String buildNote(String currencySymbol) {
+    final String rateSign = annualRatePct >= 0 ? '+' : '';
+    final String varSign = variationPct >= 0 ? '+' : '';
+    final String fromStr =
+        '${baseDate.day.toString().padLeft(2, '0')}/${baseDate.month.toString().padLeft(2, '0')}/${baseDate.year}';
+    final String toStr =
+        '${targetDate.day.toString().padLeft(2, '0')}/${targetDate.month.toString().padLeft(2, '0')}/${targetDate.year}';
+    return 'Estimación por tasa anual ($rateSign${annualRatePct.toStringAsFixed(1)}%/año)\n'
+        'Periodo: $fromStr → $toStr ($elapsedDays días, ${elapsedYears.toStringAsFixed(2)} años)\n'
+        'Valor base: ${baseValue.toStringAsFixed(2)} $currencySymbol\n'
+        'Variación acumulada: $varSign${variationPct.toStringAsFixed(2)}% → ${estimatedValue.toStringAsFixed(2)} $currencySymbol';
+  }
+}
 
 /// Payload calculado para una transacción de reconciliación (revalorización o devaluación).
 class ReconciliationPayload {
@@ -87,6 +127,56 @@ class AssetReconciliationService {
       sourceId: sourceId,
       destinationId: destinationId,
       amount: amount,
+    );
+  }
+
+  /// Estima el nuevo valor de un activo aplicando una tasa anual compuesta
+  /// ([annualRatePct], p. ej. -12.0 para depreciación de vehículo) entre
+  /// [baseDate] y [targetDate].
+  static AnnualRateEstimate estimateAnnualRate({
+    required double baseValue,
+    required double annualRatePct,
+    required DateTime baseDate,
+    required DateTime targetDate,
+  }) {
+    final DateTime startDay = DateTime(
+      baseDate.year,
+      baseDate.month,
+      baseDate.day,
+    );
+    final DateTime endDay = DateTime(
+      targetDate.year,
+      targetDate.month,
+      targetDate.day,
+    );
+    final int elapsedDays = math.max(0, endDay.difference(startDay).inDays);
+    final double elapsedYears = elapsedDays / 365.25;
+
+    final double baseFactor = 1.0 + (annualRatePct / 100.0);
+    final double ratio = (elapsedDays == 0 || baseFactor <= 0)
+        ? (baseFactor <= 0 ? 0.0 : 1.0)
+        : math.pow(baseFactor, elapsedYears).toDouble();
+
+    final double estimatedValue = double.parse(
+      (baseValue * ratio).toStringAsFixed(2),
+    );
+    final double diffAmount = double.parse(
+      (estimatedValue - baseValue).toStringAsFixed(2),
+    );
+    final double variationPct = baseValue.abs() > 0.005
+        ? ((estimatedValue - baseValue) / baseValue.abs()) * 100.0
+        : 0.0;
+
+    return AnnualRateEstimate(
+      baseValue: baseValue,
+      annualRatePct: annualRatePct,
+      baseDate: startDay,
+      targetDate: endDay,
+      elapsedDays: elapsedDays,
+      elapsedYears: elapsedYears,
+      variationPct: variationPct,
+      estimatedValue: estimatedValue,
+      diffAmount: diffAmount,
     );
   }
 

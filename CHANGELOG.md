@@ -2,6 +2,11 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.18-beta.6] - 2027-01-02
+
+### Added
+- **Estimación de activos por Provincia (MIVAU) y Tasa anual (%):** el asistente de revalorización/devaluación incorpora ahora el CSV oficial de valor tasado en €/m² por provincia del Ministerio de Vivienda (`VDP006_01.csv`, Nacional + 52 provincias) junto al IPV del INE por CCAA, además de un modo de **tasa anual compuesta (%)** con accesos rápidos para depreciación de vehículos u otros activos.
+
 ## [1.0.18-beta.5] - 2027-01-02
 
 ### Added

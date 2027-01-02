@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.dart';
 import 'package:vibenance/services/asset_reconciliation_service.dart';
 import 'package:vibenance/services/ine_ipv_service.dart';
+import 'package:vibenance/services/mivau_valuation_service.dart';
 
 AccountRead _makeAccount({
   required String id,
@@ -220,6 +221,92 @@ void main() {
         AssetReconciliationService.buildWebReconcileUri(null, '1846'),
         isNull,
       );
+    });
+
+    test(
+      'estimateAnnualRate computes compound depreciation and appreciation',
+      () {
+        final AnnualRateEstimate dep =
+            AssetReconciliationService.estimateAnnualRate(
+              baseValue: 20000.0,
+              annualRatePct: -10.0,
+              baseDate: DateTime(2025, 1, 1),
+              targetDate: DateTime(2026, 1, 1),
+            );
+        expect(dep.elapsedDays, 365);
+        expect(dep.estimatedValue, closeTo(18001.29, 0.5));
+        expect(dep.diffAmount, lessThan(0));
+        expect(dep.buildNote('€'), contains('-10.0%/año'));
+
+        final AnnualRateEstimate app =
+            AssetReconciliationService.estimateAnnualRate(
+              baseValue: 10000.0,
+              annualRatePct: 5.0,
+              baseDate: DateTime(2024, 1, 1),
+              targetDate: DateTime(2026, 1, 1),
+            );
+        expect(app.estimatedValue, closeTo(11025.0, 2.0));
+        expect(app.diffAmount, greaterThan(1000));
+
+        final AnnualRateEstimate sameDay =
+            AssetReconciliationService.estimateAnnualRate(
+              baseValue: 10000.0,
+              annualRatePct: -15.0,
+              baseDate: DateTime(2026, 5, 10),
+              targetDate: DateTime(2026, 5, 10),
+            );
+        expect(sameDay.elapsedDays, 0);
+        expect(sameDay.estimatedValue, 10000.0);
+        expect(sameDay.diffAmount, 0.0);
+      },
+    );
+  });
+
+  group('MivauValuationService', () {
+    test('catalog contains Nacional + 52 provinces with unique codes', () {
+      expect(MivauValuationService.provinces.length, 53);
+      final Set<String> codes = MivauValuationService.provinces
+          .map((MivauProvince p) => p.code)
+          .toSet();
+      expect(codes.length, 53);
+    });
+
+    test('parseCsv strips BOM, filters non-province/zero rows, and sorts', () {
+      const String csv =
+          '\uFEFFNIVEL_TERRITORIAL;COD_CCAA;NOM_CCAA;COD_PROV;NOM_PROV;ANIO;TRIMESTRE;VALOR_TASADO_EUR_M2\r\n'
+          'PROVINCIA;13;Madrid;28;Madrid;2026;2;3650.5\r\n'
+          'PROVINCIA;13;Madrid;28;Madrid;2025;2;3200.0\r\n'
+          'PROVINCIA;13;Madrid;28;Madrid;1995;1;0\r\n'
+          'CCAA;00;Nacional;;;2026;1;2315.7\r\n';
+      final Map<String, List<MivauQuarterPoint>> parsed =
+          MivauValuationService.parseCsv(csv);
+      expect(parsed.keys, <String>['28']);
+      expect(parsed['28']!.length, 2);
+      expect(parsed['28']!.first.label, 'T2 2025');
+      expect(parsed['28']!.first.eurPerM2, 3200.0);
+      expect(parsed['28']!.last.label, 'T2 2026');
+      expect(parsed['28']!.last.eurPerM2, 3650.5);
+    });
+
+    test('estimateFromPoints computes provincial variation and note', () {
+      final List<MivauQuarterPoint> pts = <MivauQuarterPoint>[
+        const MivauQuarterPoint(year: 2025, quarter: 2, eurPerM2: 3200.0),
+        const MivauQuarterPoint(year: 2026, quarter: 2, eurPerM2: 3520.0),
+      ];
+      final MivauValuationEstimate est =
+          MivauValuationService.estimateFromPoints(
+            province: MivauValuationService.provinceByCode('28'),
+            baseValue: 250000.0,
+            baseDate: DateTime(2025, 4, 25),
+            points: pts,
+          );
+      expect(est.usedNearestBase, isFalse);
+      expect(est.variationPct, closeTo(10.0, 0.0001));
+      expect(est.estimatedValue, 275000.0);
+      expect(est.diffAmount, 25000.0);
+      expect(est.buildNote('€'), contains('Madrid'));
+      expect(est.buildNote('€'), contains('3200.0 €/m²'));
+      expect(est.buildNote('€'), contains('3520.0 €/m²'));
     });
   });
 }
