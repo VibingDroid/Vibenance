@@ -2,6 +2,16 @@
 
 Todas las novedades notables de Vibenance se documentan en este archivo.
 
+## [1.0.18] - 2027-01-02
+
+### Added
+- **Previsiones recurrentes (Firefly III Recurrences):** nueva sección *Previsiones* en el menú lateral con cálculo local de ocurrencias (incluyendo reglas inactivas `active: false` para no duplicar importaciones), conciliación automática 1-a-1 contra movimientos reales del mes, filtros por tipo/estado, CRUD completo y creación rápida desde cualquier movimiento.
+- **Revalorización y devaluación de activos (reconciliaciones):** nueva acción *Ajustar valor / Revalorizar* en cuentas de activo con cálculo en vivo y registro automático como `reconciliation` en Firefly III.
+- **Asistente de estimación oficial y tasa anual:** panel desplegable con **Valor Tasado provincial del MIVAU** (`VDP006_01.csv`, Nacional + 52 provincias), **IPV del INE por CCAA** (General / Nueva / Segunda mano) y **tasa anual compuesta (%)** con presets para depreciación de vehículos u otros activos.
+
+### Changed
+- **Proyección mensual y Libre real en Inicio:** el *Libre real* y la proyección de cierre de mes combinan ahora presupuesto restante de gastos, ingresos/gastos recurrentes y facturas pendientes sin doble cómputo, añadiendo la tarjeta *Previsión del mes*.
+
 ## [1.0.18-beta.6] - 2027-01-02
 
 ### Added

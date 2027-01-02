@@ -1,0 +1,3 @@
+- Recurring forecasts (Firefly III Recurrences): new section with automatic matching against real transactions, filters, CRUD, and quick creation from any movement.
+- Enhanced monthly projection on Home: real available balance and end-of-month forecast combining remaining budgets, recurrences, and pending bills.
+- Asset revaluation & depreciation (reconciliations) with estimator: provincial valuation (MIVAU), regional index (INE IPV), and annual rate (%).

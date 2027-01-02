@@ -1,0 +1,3 @@
+- Previsiones recurrentes (Firefly III Recurrences): nueva sección con conciliación automática contra movimientos reales, filtros, CRUD y creación rápida desde un movimiento.
+- Proyección mensual mejorada en Inicio: Libre real y cierre de mes combinando presupuesto restante, recurrentes y facturas pendientes.
+- Revalorización y devaluación de activos (reconciliaciones) con asistente oficial: Valor Tasado provincial (MIVAU), IPV del INE por CCAA y tasa anual (%).
