@@ -11,6 +11,13 @@ class MonthPulseMetrics {
     required this.projectedMonthExpense,
     required this.freeAvailable,
     required this.hasCommittedFunds,
+    this.recurringPendingIncome = 0.0,
+    this.recurringPendingExpense = 0.0,
+    this.projectedMonthIncome = 0.0,
+    this.projectedMonthExpenseWithForecast = 0.0,
+    this.projectedEndOfMonthNet = 0.0,
+    this.projectedEndOfMonthBalance = 0.0,
+    this.hasRecurringForecast = false,
   });
 
   final double netMonth;
@@ -21,6 +28,13 @@ class MonthPulseMetrics {
   final double projectedMonthExpense;
   final double freeAvailable;
   final bool hasCommittedFunds;
+  final double recurringPendingIncome;
+  final double recurringPendingExpense;
+  final double projectedMonthIncome;
+  final double projectedMonthExpenseWithForecast;
+  final double projectedEndOfMonthNet;
+  final double projectedEndOfMonthBalance;
+  final bool hasRecurringForecast;
 }
 
 MonthPulseMetrics computeMonthPulse({
@@ -29,6 +43,8 @@ MonthPulseMetrics computeMonthPulse({
   required double expense,
   double piggySavedTotal = 0.0,
   double billsPendingTotal = 0.0,
+  double recurringPendingIncome = 0.0,
+  double recurringPendingExpense = 0.0,
   DateTime? now,
 }) {
   final DateTime ref = now ?? DateTime.now();
@@ -42,6 +58,14 @@ MonthPulseMetrics computeMonthPulse({
   final double safeBills = billsPendingTotal.isFinite && billsPendingTotal > 0
       ? billsPendingTotal
       : 0.0;
+  final double safeRecIncome =
+      recurringPendingIncome.isFinite && recurringPendingIncome > 0
+      ? recurringPendingIncome
+      : 0.0;
+  final double safeRecExpense =
+      recurringPendingExpense.isFinite && recurringPendingExpense > 0
+      ? recurringPendingExpense
+      : 0.0;
 
   final double netMonth = safeIncome - safeExpense;
   final double? savingsRatePct = safeIncome > 0.005
@@ -49,8 +73,27 @@ MonthPulseMetrics computeMonthPulse({
       : null;
   final double dailySpendAvg = safeExpense > 0 ? safeExpense / dayOfMonth : 0.0;
   final double projectedMonthExpense = dailySpendAvg * daysInMonth;
-  final double freeAvailable = total - safePiggy - safeBills;
-  final bool hasCommittedFunds = safePiggy > 0.005 || safeBills > 0.005;
+
+  // Libre real conservador: descuenta huchas, facturas pendientes y gastos
+  // recurrentes pendientes (deduplicados de facturas), sin sumar ingresos
+  // futuros todavía no cobrados.
+  final double committedExpenses = safeBills + safeRecExpense;
+  final double freeAvailable = total - safePiggy - committedExpenses;
+  final bool hasCommittedFunds = safePiggy > 0.005 || committedExpenses > 0.005;
+
+  // Proyección de cierre del mes integrando ingresos y gastos previstos.
+  final bool hasRecurringForecast =
+      safeRecIncome > 0.005 || safeRecExpense > 0.005;
+  final double projectedMonthIncome = safeIncome + safeRecIncome;
+  final double committedFloorExpense = safeExpense + committedExpenses;
+  final double projectedMonthExpenseWithForecast =
+      committedFloorExpense > projectedMonthExpense
+      ? committedFloorExpense
+      : projectedMonthExpense;
+  final double projectedEndOfMonthNet =
+      projectedMonthIncome - committedFloorExpense;
+  final double projectedEndOfMonthBalance =
+      total + safeRecIncome - committedExpenses;
 
   return MonthPulseMetrics(
     netMonth: netMonth,
@@ -61,6 +104,13 @@ MonthPulseMetrics computeMonthPulse({
     projectedMonthExpense: projectedMonthExpense,
     freeAvailable: freeAvailable,
     hasCommittedFunds: hasCommittedFunds,
+    recurringPendingIncome: safeRecIncome,
+    recurringPendingExpense: safeRecExpense,
+    projectedMonthIncome: projectedMonthIncome,
+    projectedMonthExpenseWithForecast: projectedMonthExpenseWithForecast,
+    projectedEndOfMonthNet: projectedEndOfMonthNet,
+    projectedEndOfMonthBalance: projectedEndOfMonthBalance,
+    hasRecurringForecast: hasRecurringForecast,
   );
 }
 

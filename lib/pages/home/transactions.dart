@@ -19,8 +19,10 @@ import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/transactions/export_page.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
 import 'package:vibenance/pages/home/transactions/search_page.dart';
+import 'package:vibenance/pages/recurrences/addedit.dart';
 import 'package:vibenance/pages/transaction.dart';
 import 'package:vibenance/pages/transaction/delete.dart';
+import 'package:vibenance/utils/recurrence_forecast.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/stock.dart';
 import 'package:vibenance/theme.dart';
@@ -1626,6 +1628,35 @@ class HomeTransactionsState extends State<HomeTransactions>
                         const Icon(Icons.copy),
                         const SizedBox(width: 12),
                         Text(S.of(context).transactionDuplicate),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<Function>(
+                    value: () async {
+                      final RecurrenceInitialDraft? draft =
+                          RecurrenceInitialDraft.fromTransaction(item);
+                      if (draft == null) return;
+                      final RecurrenceRead? created =
+                          await showDialog<RecurrenceRead>(
+                            context: context,
+                            builder: (BuildContext ctx) =>
+                                RecurrenceAddEditDialog(initialDraft: draft),
+                          );
+                      if (created != null && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Previsión "${created.attributes.title ?? ''}" creada',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Row(
+                      children: <Widget>[
+                        Icon(Icons.calendar_month_outlined),
+                        SizedBox(width: 12),
+                        Text('Crear previsión recurrente'),
                       ],
                     ),
                   ),

@@ -15,6 +15,7 @@ import 'package:vibenance/pages/home.dart';
 import 'package:vibenance/pages/home/budgets.dart';
 import 'package:vibenance/pages/piggybanks.dart';
 import 'package:vibenance/pages/recap.dart';
+import 'package:vibenance/pages/recurrences.dart';
 import 'package:vibenance/pages/settings.dart';
 import 'package:vibenance/pages/settings/importer.dart';
 import 'package:vibenance/services/push_notification_service.dart';
@@ -225,6 +226,12 @@ class NavPageState extends State<NavPage> with TickerProviderStateMixin {
         ),
         const Icon(Icons.donut_small_outlined),
         const Icon(Icons.donut_small),
+      ),
+      const NavDestination(
+        "Previsiones",
+        RecurrencesPage(),
+        Icon(Icons.calendar_month_outlined),
+        Icon(Icons.calendar_month),
       ),
       NavDestination(
         S.of(context).navigationCategories,

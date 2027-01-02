@@ -67,6 +67,33 @@ void main() {
         expect(pulse.hasCommittedFunds, isFalse);
       },
     );
+
+    test(
+      'integra previsiones recurrentes: libre real conservador y proyección de fin de mes',
+      () {
+        final MonthPulseMetrics pulse = computeMonthPulse(
+          total: 3000.0,
+          income: 500.0,
+          expense: 600.0,
+          piggySavedTotal: 400.0,
+          billsPendingTotal: 150.0,
+          recurringPendingIncome: 2000.0,
+          recurringPendingExpense: 250.0,
+          now: DateTime(2026, 12, 10),
+        );
+
+        // Libre real conservador: 3000 - 400 (huchas) - 150 (facturas) - 250 (gastos rec.) = 2200
+        // NO suma los 2000 € de ingresos futuros.
+        expect(pulse.freeAvailable, closeTo(2200.0, 0.001));
+        expect(pulse.hasCommittedFunds, isTrue);
+        expect(pulse.hasRecurringForecast, isTrue);
+        expect(pulse.projectedMonthIncome, closeTo(2500.0, 0.001));
+        // Neto proyectado: (500 + 2000) - (600 + 150 + 250) = 1500
+        expect(pulse.projectedEndOfMonthNet, closeTo(1500.0, 0.001));
+        // Saldo fin de mes estimado: 3000 + 2000 - 150 - 250 = 4600
+        expect(pulse.projectedEndOfMonthBalance, closeTo(4600.0, 0.001));
+      },
+    );
   });
 
   group('computeSearchSummary', () {

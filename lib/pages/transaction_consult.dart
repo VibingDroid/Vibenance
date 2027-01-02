@@ -8,7 +8,9 @@ import 'package:vibenance/generated/swagger_fireflyiii_api/firefly_iii.swagger.d
 import 'package:vibenance/pages/bills/addedit.dart';
 import 'package:vibenance/pages/bills/bill_helpers.dart';
 import 'package:vibenance/pages/bills/billdetails.dart';
+import 'package:vibenance/pages/recurrences/addedit.dart';
 import 'package:vibenance/pages/transaction.dart';
+import 'package:vibenance/utils/recurrence_forecast.dart';
 import 'package:vibenance/pages/transaction/bill_select.dart';
 import 'package:vibenance/pages/transaction/budget_select.dart';
 import 'package:vibenance/pages/transaction/category_select.dart';
@@ -253,6 +255,23 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
     final String nextId = result.bill?.id ?? '0';
     if (nextId != currentId) {
       await _updateBill(result.bill);
+    }
+  }
+
+  Future<void> _createRecurrenceFromSplit(TransactionSplit t) async {
+    final RecurrenceInitialDraft? draft = RecurrenceInitialDraft.fromSplit(t);
+    if (draft == null) return;
+    final RecurrenceRead? created = await showDialog<RecurrenceRead>(
+      context: context,
+      builder: (BuildContext ctx) =>
+          RecurrenceAddEditDialog(initialDraft: draft),
+    );
+    if (created != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Previsión "${created.attributes.title ?? ''}" creada'),
+        ),
+      );
     }
   }
 
@@ -900,6 +919,69 @@ class _TransactionConsultPageState extends State<TransactionConsultPage> {
                                     ? null
                                     : () => _selectOrCreateBill(t),
                               ),
+                            Icon(
+                              Icons.chevron_right,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                  ],
+
+                  // Crear previsión recurrente (gastos, ingresos y traspasos)
+                  if (t.type == TransactionTypeProperty.withdrawal ||
+                      t.type == TransactionTypeProperty.deposit ||
+                      t.type == TransactionTypeProperty.transfer) ...<Widget>[
+                    InkWell(
+                      onTap: _isUpdating
+                          ? null
+                          : () => _createRecurrenceFromSplit(t),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16.0),
+                        child: Row(
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                Icons.calendar_month_outlined,
+                                color: Theme.of(context).colorScheme.primary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'Crear previsión recurrente',
+                                    style: Theme.of(context).textTheme.bodyLarge
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurface,
+                                        ),
+                                  ),
+                                  Text(
+                                    'Añadir este movimiento a la previsión mensual',
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
                             Icon(
                               Icons.chevron_right,
                               color: Theme.of(context).colorScheme.primary,

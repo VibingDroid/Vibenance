@@ -16,10 +16,12 @@ import 'package:vibenance/pages/home/transactions.dart';
 import 'package:vibenance/pages/home/transactions/filter.dart';
 import 'package:vibenance/pages/piggybanks.dart';
 import 'package:vibenance/pages/recap.dart';
+import 'package:vibenance/pages/recurrences.dart';
 import 'package:vibenance/services/financial_recap_service.dart';
 import 'package:vibenance/settings.dart';
 import 'package:vibenance/theme.dart';
 import 'package:vibenance/utils/finance_insights.dart';
+import 'package:vibenance/utils/recurrence_forecast.dart';
 import 'package:vibenance/widgets/bank_logo_badge.dart';
 
 /// Cuenta simplificada para la pantalla de inicio.
@@ -152,6 +154,46 @@ class _BillSummaryItem {
       );
 }
 
+class _RecurrenceSummaryItem {
+  const _RecurrenceSummaryItem({
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.amount,
+    required this.matched,
+    required this.overdue,
+    this.dateIso,
+  });
+  final String id;
+  final String title;
+  final String type; // 'withdrawal' | 'deposit' | 'transfer'
+  final double amount;
+  final bool matched;
+  final bool overdue;
+  final String? dateIso;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'title': title,
+    'type': type,
+    'amount': amount,
+    'matched': matched,
+    'overdue': overdue,
+    if (dateIso != null) 'dateIso': dateIso,
+  };
+
+  factory _RecurrenceSummaryItem.fromJson(Map<String, dynamic> json) =>
+      _RecurrenceSummaryItem(
+        id: json['id'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        type: json['type'] as String? ?? 'withdrawal',
+        amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+        matched: json['matched'] as bool? ?? false,
+        overdue: json['overdue'] as bool? ?? false,
+        dateIso: json['dateIso'] as String?,
+      );
+}
+
 class _SummaryData {
   const _SummaryData({
     required this.accounts,
@@ -166,6 +208,12 @@ class _SummaryData {
     this.billsPendingTotal = 0.0,
     this.billsPaidCount = 0,
     this.billsPendingCount = 0,
+    this.recurrences = const <_RecurrenceSummaryItem>[],
+    this.recurringPendingIncome = 0.0,
+    this.recurringPendingExpense = 0.0,
+    this.recurringPendingTransfer = 0.0,
+    this.recurringMatchedCount = 0,
+    this.recurringPendingCount = 0,
   });
   final List<_Account> accounts;
   final double income;
@@ -179,6 +227,12 @@ class _SummaryData {
   final double billsPendingTotal;
   final int billsPaidCount;
   final int billsPendingCount;
+  final List<_RecurrenceSummaryItem> recurrences;
+  final double recurringPendingIncome;
+  final double recurringPendingExpense;
+  final double recurringPendingTransfer;
+  final int recurringMatchedCount;
+  final int recurringPendingCount;
 
   double get total => accounts
       .where((_Account c) => c.active && c.includeNetWorth && !c.isLiability)
@@ -197,6 +251,14 @@ class _SummaryData {
     'billsPendingTotal': billsPendingTotal,
     'billsPaidCount': billsPaidCount,
     'billsPendingCount': billsPendingCount,
+    'recurrences': recurrences
+        .map((_RecurrenceSummaryItem r) => r.toJson())
+        .toList(),
+    'recurringPendingIncome': recurringPendingIncome,
+    'recurringPendingExpense': recurringPendingExpense,
+    'recurringPendingTransfer': recurringPendingTransfer,
+    'recurringMatchedCount': recurringMatchedCount,
+    'recurringPendingCount': recurringPendingCount,
   };
 
   factory _SummaryData.fromJson(Map<String, dynamic> json) => _SummaryData(
@@ -230,6 +292,22 @@ class _SummaryData {
     billsPendingTotal: (json['billsPendingTotal'] as num?)?.toDouble() ?? 0.0,
     billsPaidCount: (json['billsPaidCount'] as num?)?.toInt() ?? 0,
     billsPendingCount: (json['billsPendingCount'] as num?)?.toInt() ?? 0,
+    recurrences:
+        (json['recurrences'] as List<dynamic>?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(_RecurrenceSummaryItem.fromJson)
+            .toList() ??
+        const <_RecurrenceSummaryItem>[],
+    recurringPendingIncome:
+        (json['recurringPendingIncome'] as num?)?.toDouble() ?? 0.0,
+    recurringPendingExpense:
+        (json['recurringPendingExpense'] as num?)?.toDouble() ?? 0.0,
+    recurringPendingTransfer:
+        (json['recurringPendingTransfer'] as num?)?.toDouble() ?? 0.0,
+    recurringMatchedCount:
+        (json['recurringMatchedCount'] as num?)?.toInt() ?? 0,
+    recurringPendingCount:
+        (json['recurringPendingCount'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -513,6 +591,7 @@ class _HomeSummaryState extends State<HomeSummary>
       } catch (_) {}
 
       final List<_BillSummaryItem> billItems = <_BillSummaryItem>[];
+      List<BillRead> activeBills = <BillRead>[];
       double billsPaidTotal = 0.0;
       double billsPendingTotal = 0.0;
       int billsPaidCount = 0;
@@ -528,10 +607,9 @@ class _HomeSummaryState extends State<HomeSummary>
           start: start,
           end: monthEndStr,
         );
-        final List<BillRead> activeBills =
-            (respBills.body?.data ?? <BillRead>[])
-                .where((BillRead b) => b.attributes.active ?? true)
-                .toList();
+        activeBills = (respBills.body?.data ?? <BillRead>[])
+            .where((BillRead b) => b.attributes.active ?? true)
+            .toList();
         for (final BillRead b in activeBills) {
           final BillPeriodStatus st = billPeriodStatus(b, now: now);
           if (st == BillPeriodStatus.paid) {
@@ -569,6 +647,92 @@ class _HomeSummaryState extends State<HomeSummary>
         });
       } catch (_) {}
 
+      final List<_RecurrenceSummaryItem> recurrenceItems =
+          <_RecurrenceSummaryItem>[];
+      double recurringPendingIncome = 0.0;
+      double recurringPendingExpense = 0.0;
+      double recurringPendingTransfer = 0.0;
+      int recurringMatchedCount = 0;
+      int recurringPendingCount = 0;
+      try {
+        final DateTime monthStart = DateTime(now.year, now.month, 1);
+        final DateTime monthEnd = DateTime(now.year, now.month + 1, 0);
+        final DateFormat df = DateFormat('yyyy-MM-dd', 'en_US');
+        final String txStart = df.format(
+          monthStart.subtract(const Duration(days: 5)),
+        );
+        final String txEnd = df.format(monthEnd.add(const Duration(days: 5)));
+        final (
+          Response<RecurrenceArray> respRecs,
+          Response<TransactionArray> respMonthTxs,
+        ) = await (
+          api.v1RecurrencesGet(page: 1, limit: 100),
+          api.v1TransactionsGet(
+            start: txStart,
+            end: txEnd,
+            page: 1,
+            limit: 100,
+          ),
+        ).wait;
+        final List<RecurrenceRead> recs =
+            respRecs.body?.data ?? <RecurrenceRead>[];
+        if (recs.isNotEmpty) {
+          final List<TransactionRead> monthTxs = <TransactionRead>[
+            ...?respMonthTxs.body?.data,
+          ];
+          final int totalTxPages =
+              respMonthTxs.body?.meta.pagination?.totalPages ?? 1;
+          for (int p = 2; p <= totalTxPages && p <= 4; p++) {
+            final Response<TransactionArray> extra = await api
+                .v1TransactionsGet(
+                  start: txStart,
+                  end: txEnd,
+                  page: p,
+                  limit: 100,
+                );
+            if (extra.isSuccessful && extra.body != null) {
+              monthTxs.addAll(extra.body!.data);
+            }
+          }
+          final RecurrenceMonthForecast forecast =
+              computeRecurrenceMonthForecast(
+                recurrences: recs,
+                realTransactions: monthTxs,
+                year: now.year,
+                month: now.month,
+                activeBills: activeBills,
+                now: now,
+              );
+          recurringPendingIncome = forecast.pendingIncome;
+          recurringPendingExpense = forecast.pendingExpenseExcludingBills;
+          recurringPendingTransfer = forecast.pendingTransfer;
+          recurringMatchedCount = forecast.matchedCount;
+          recurringPendingCount = forecast.pendingCount + forecast.overdueCount;
+
+          final List<RecurrenceOccurrenceMatch> sorted =
+              List<RecurrenceOccurrenceMatch>.of(forecast.occurrences)..sort((
+                RecurrenceOccurrenceMatch a,
+                RecurrenceOccurrenceMatch b,
+              ) {
+                if (a.isMatched != b.isMatched) return a.isMatched ? 1 : -1;
+                return a.expectedDate.compareTo(b.expectedDate);
+              });
+          for (final RecurrenceOccurrenceMatch o in sorted.take(3)) {
+            recurrenceItems.add(
+              _RecurrenceSummaryItem(
+                id: o.recurrence.id,
+                title: o.title,
+                type: o.type.value ?? 'withdrawal',
+                amount: o.effectiveAmount,
+                matched: o.isMatched,
+                overdue: o.status == RecurrenceOccurrenceStatus.overdue,
+                dateIso: o.expectedDate.toIso8601String(),
+              ),
+            );
+          }
+        }
+      } catch (_) {}
+
       final _SummaryData result = _SummaryData(
         accounts: accounts,
         income: sum(incomeR.body),
@@ -582,6 +746,12 @@ class _HomeSummaryState extends State<HomeSummary>
         billsPendingTotal: billsPendingTotal,
         billsPaidCount: billsPaidCount,
         billsPendingCount: billsPendingCount,
+        recurrences: recurrenceItems,
+        recurringPendingIncome: recurringPendingIncome,
+        recurringPendingExpense: recurringPendingExpense,
+        recurringPendingTransfer: recurringPendingTransfer,
+        recurringMatchedCount: recurringMatchedCount,
+        recurringPendingCount: recurringPendingCount,
       );
 
       unawaited(
@@ -643,6 +813,8 @@ class _HomeSummaryState extends State<HomeSummary>
                 history: data.history,
                 piggySavedTotal: data.piggySavedTotal,
                 billsPendingTotal: data.billsPendingTotal,
+                recurringPendingIncome: data.recurringPendingIncome,
+                recurringPendingExpense: data.recurringPendingExpense,
               ),
               const SizedBox(height: 16),
               Padding(
@@ -864,6 +1036,171 @@ class _HomeSummaryState extends State<HomeSummary>
                   ),
                 ),
               ],
+              if (data.recurrences.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        'Previsión del mes',
+                        style: Theme.of(context).textTheme.titleMedium!
+                            .copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context)
+                              .push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (BuildContext context) =>
+                                      const RecurrencesPage(standalone: true),
+                                ),
+                              )
+                              .then((_) => _refresh());
+                        },
+                        child: const Text('Ver todas'),
+                      ),
+                    ],
+                  ),
+                ),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            if (data.recurringPendingIncome > 0.005)
+                              _ForecastChip(
+                                icon: Icons.arrow_upward_rounded,
+                                label:
+                                    'Ingresos pend. +${currency.fmt(data.recurringPendingIncome, context: context)}',
+                                color: FtColors.incomeOf(context),
+                              ),
+                            if (data.recurringPendingExpense > 0.005)
+                              _ForecastChip(
+                                icon: Icons.arrow_downward_rounded,
+                                label:
+                                    'Gastos pend. -${currency.fmt(data.recurringPendingExpense, context: context)}',
+                                color: FtColors.coralOf(context),
+                              ),
+                            if (data.recurringPendingTransfer > 0.005)
+                              _ForecastChip(
+                                icon: Icons.swap_horiz_rounded,
+                                label:
+                                    'Traspasos ${currency.fmt(data.recurringPendingTransfer, context: context)}',
+                                color: FtColors.transferOf(context),
+                              ),
+                            if (data.recurringPendingCount == 0 &&
+                                data.recurringMatchedCount > 0)
+                              _ForecastChip(
+                                icon: Icons.check_circle_outline,
+                                label:
+                                    '${data.recurringMatchedCount} cumplidas este mes',
+                                color: FtColors.incomeOf(context),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        for (
+                          int i = 0;
+                          i < data.recurrences.length;
+                          i++
+                        ) ...<Widget>[
+                          if (i > 0) const SizedBox(height: 8),
+                          Builder(
+                            builder: (BuildContext context) {
+                              final _RecurrenceSummaryItem r =
+                                  data.recurrences[i];
+                              final DateTime? dt = r.dateIso != null
+                                  ? DateTime.tryParse(r.dateIso!)?.toLocal()
+                                  : null;
+                              final String dateStr = dt != null
+                                  ? DateFormat.MMMd(
+                                      Localizations.localeOf(
+                                        context,
+                                      ).toString(),
+                                    ).format(dt)
+                                  : '';
+                              final Color typeColor = switch (r.type) {
+                                'deposit' => FtColors.incomeOf(context),
+                                'transfer' => FtColors.transferOf(context),
+                                _ => FtColors.coralOf(context),
+                              };
+                              final String sign = switch (r.type) {
+                                'deposit' => '+',
+                                'withdrawal' => '-',
+                                _ => '',
+                              };
+                              return Row(
+                                children: <Widget>[
+                                  Icon(
+                                    r.matched
+                                        ? Icons.check_circle_outline
+                                        : (r.overdue
+                                              ? Icons.warning_amber_rounded
+                                              : Icons.schedule),
+                                    size: 16,
+                                    color: r.matched
+                                        ? FtColors.incomeOf(context)
+                                        : (r.overdue
+                                              ? FtColors.coralOf(context)
+                                              : FtColors.warningOf(context)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      r.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                  if (dateStr.isNotEmpty) ...<Widget>[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      dateStr,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '$sign${currency.fmt(r.amount, context: context)}',
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: typeColor,
+                                          fontFeatures: const <FontFeature>[
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (data.bills.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 16),
                 Padding(
@@ -1040,6 +1377,45 @@ class _HomeSummaryState extends State<HomeSummary>
 }
 
 /// Tarjeta principal con el patrimonio total y el resumen del mes.
+class _ForecastChip extends StatelessWidget {
+  const _ForecastChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PatrimonyCard extends StatelessWidget {
   const _PatrimonyCard({
     required this.total,
@@ -1048,6 +1424,8 @@ class _PatrimonyCard extends StatelessWidget {
     this.history = const <double>[],
     this.piggySavedTotal = 0.0,
     this.billsPendingTotal = 0.0,
+    this.recurringPendingIncome = 0.0,
+    this.recurringPendingExpense = 0.0,
   });
   final double total;
   final double income;
@@ -1055,6 +1433,8 @@ class _PatrimonyCard extends StatelessWidget {
   final List<double> history;
   final double piggySavedTotal;
   final double billsPendingTotal;
+  final double recurringPendingIncome;
+  final double recurringPendingExpense;
 
   @override
   Widget build(BuildContext context) {
@@ -1068,6 +1448,8 @@ class _PatrimonyCard extends StatelessWidget {
       expense: expense,
       piggySavedTotal: piggySavedTotal,
       billsPendingTotal: billsPendingTotal,
+      recurringPendingIncome: recurringPendingIncome,
+      recurringPendingExpense: recurringPendingExpense,
     );
     final bool isPositive = history.length >= 2
         ? history.last >= history.first
@@ -1295,7 +1677,9 @@ class _PatrimonyCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (income > 0 || expense > 0) ...<Widget>[
+                  if (income > 0 ||
+                      expense > 0 ||
+                      pulse.hasRecurringForecast) ...<Widget>[
                     const SizedBox(height: 10),
                     Container(
                       width: double.infinity,
@@ -1342,7 +1726,19 @@ class _PatrimonyCard extends StatelessWidget {
                               ),
                             ],
                           ),
-                          if (expense > 0)
+                          if (pulse.hasRecurringForecast)
+                            Text(
+                              'Proy. mes: ${pulse.projectedEndOfMonthNet >= 0 ? '+' : '-'}${currency.fmt(pulse.projectedEndOfMonthNet.abs(), context: context)} · Fin mes ${currency.fmt(pulse.projectedEndOfMonthBalance, context: context)}',
+                              style: Theme.of(context).textTheme.bodySmall!
+                                  .copyWith(
+                                    color: Colors.white.withValues(alpha: 0.88),
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            )
+                          else if (expense > 0)
                             Text(
                               'Ritmo ${currency.fmt(pulse.dailySpendAvg, context: context)}/d · Proy. ${currency.fmt(pulse.projectedMonthExpense, context: context)}',
                               style: Theme.of(context).textTheme.bodySmall!
