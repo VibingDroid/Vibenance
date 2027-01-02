@@ -1,4 +1,4 @@
 - Nuevo pulso del mes en Inicio: saldo Libre real (tras huchas y facturas), balance neto con % de ahorro y proyección de gasto a fin de mes.
 - Resumen instantáneo de resultados en Búsqueda (total gastos, ingresos y neto).
 - Logotipos bancarios oficiales también en Tus cuentas de Inicio.
-- Correcciones en traspasos, filtro Sin categoría, recategorización rápida y sparkline de patrimonio.
+- Correcciones en traspasos, filtro Sin categoría y recategorización rápida.

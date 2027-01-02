@@ -416,9 +416,6 @@ class _HomeSummaryState extends State<HomeSummary>
           if (includeInNetWorth[label] != true) {
             continue;
           }
-          if (activeByName[label] != true) {
-            continue;
-          }
           if (isAssetByName[label] != true) {
             continue;
           }

@@ -12,7 +12,6 @@ Todas las novedades notables de Vibenance se documentan en este archivo.
 - **Logotipos bancarios en Inicio:** la lista *Tus cuentas* en Inicio utiliza ahora `BankLogoBadge` con detección por IBAN y nombre, unificando el diseño con Cuentas y Evolución.
 
 ### Fixed
-- **Precisión en sparkline de patrimonio:** excluidas las cuentas inactivas de la serie histórica del sparkline para que coincida exactamente con el saldo total activo.
 - **Búsqueda y recategorización:** corregido el signo de los traspasos (sin `-` de gasto), el filtro de movimientos *Sin categoría* (`category_is:""`) y la recategorización rápida para conservar factura, etiquetas y sincronizar el presupuesto correspondiente.
 
 ## [1.0.16] - 2026-12-29
